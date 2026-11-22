@@ -411,7 +411,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
           <div class="relative z-10 flex items-center justify-center gap-2 leading-none">
             <span
               :style="{
-                fontFamily: `'Apple Symbols', serif`,
+                fontFamily: `'Apple Symbols', 'Segoe UI Symbol', 'Noto Music', serif`,
                 fontSize: `${scaledFontSizePx * 1.85}px`,
                 color: '#ffffff',
                 WebkitTextStroke: `${Math.max(0.6, scaledFontSizePx * 0.035)}px rgba(147, 197, 253, 0.7)`,
@@ -423,7 +423,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
             <span
               class="font-bold tracking-wide"
               :style="{
-                fontFamily: `'Snell Roundhand', 'Brush Script MT', cursive`,
+                fontFamily: `'Snell Roundhand', 'Segoe Script', 'Brush Script MT', cursive`,
                 fontSize: `${scaledFontSizePx * 2.15}px`,
                 color: '#ffffff',
                 WebkitTextStroke: `${Math.max(0.6, scaledFontSizePx * 0.035)}px rgba(147, 197, 253, 0.7)`,

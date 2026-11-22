@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useProjectStore } from '../stores/projectStore';
+import { shortcutUndoLabel } from '../utils/platform';
 import { Play, Pause, Minus, Plus, Undo2, Hand } from '@lucide/vue';
 
 const props = defineProps<{
@@ -716,7 +717,7 @@ onUnmounted(() => {
           :disabled="project.undoStack.length === 0"
           @click="project.undo()"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-sm font-semibold text-slate-800 transition-colors"
-          title="Undo timing adjustment (⌘Z)"
+          :title="`Undo timing adjustment (${shortcutUndoLabel})`"
         >
           <Undo2 class="w-4 h-4" />
           <span>Undo</span>

@@ -1,6 +1,6 @@
 # KaraoCraft 🎤✨
 
-> A desktop-native, studio-grade karaoke video creator and timing editor for **macOS Apple Silicon** built with **Tauri v2**, **Rust**, and **Vue 3**.
+> A desktop-native, studio-grade karaoke video creator and timing editor for **macOS (Apple Silicon)** and **Windows (x64 & ARM64)** built with **Tauri v2**, **Rust**, and **Vue 3**.
 
 KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired by professional karaoke timing tools and the Croonify workflow, KaraoCraft enables creators to take isolated vocal stems, automatically align lyrics down to the syllable with local AI, polish timings with micro-adjusters, customize visual layout with a live 4-corner bounding box, and export broadcast-ready 1080p 60fps karaoke videos and `.ass` subtitles.
 
@@ -36,7 +36,16 @@ KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired
 
 ---
 
-## 📦 Download & Install (macOS Apple Silicon)
+## 📦 Download & Install
+
+### Windows (x64 & ARM64)
+1. Download the `.exe` installer for your architecture from [GitHub Releases](https://github.com/hubert17/KaraoCraft/releases):
+   - **Windows x64 (Intel / AMD):** `KaraoCraft_x.y.z_x64-setup.exe`
+   - **Windows ARM64 (Snapdragon / Copilot+ PC):** `KaraoCraft_x.y.z_arm64-setup.exe`
+2. Run the per-user NSIS installer (no Administrator privileges required). If Windows Defender SmartScreen shows *"Windows protected your PC"* (because the installer is not yet Authenticode-signed), click **More info** → **Run anyway**.
+3. **One-Click First-Run Setup:** On first launch, KaraoCraft automatically downloads and configures **FFmpeg (with libass)**, **`uv` + Python 3.12**, **Meta MMS_FA** phonetic forced alignment, and **BS-Roformer / MDX-Net** stem separation with one click.
+
+### macOS (Apple Silicon)
 
 1. Download the latest **`KaraoCraft_x.y.z_aarch64.dmg`** from [GitHub Releases](https://github.com/hubert17/KaraoCraft/releases) and drag **KaraoCraft.app** into your `/Applications` folder.
 

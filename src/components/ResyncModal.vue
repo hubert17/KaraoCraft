@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useProjectStore } from '../stores/projectStore';
+import { shortcutUndoLabel } from '../utils/platform';
 import { RefreshCw, RotateCcw, X } from '@lucide/vue';
 
 const project = useProjectStore();
@@ -52,7 +53,7 @@ const project = useProjectStore();
             <span>Reset Everything & Re-Align Entire Song</span>
           </div>
           <p class="mt-1 text-sm text-slate-600 leading-relaxed pl-7">
-            Rebuilds both Line Timings and Word Timings from scratch using your current lyrics in Basics. (Undoable with ⌘Z)
+            Rebuilds both Line Timings and Word Timings from scratch using your current lyrics in Basics. (Undoable with {{ shortcutUndoLabel }})
           </p>
         </button>
       </div>

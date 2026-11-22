@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "KaraoCraft — macOS Karaoke Studio",
+        "title": "KaraoCraft — Karaoke Video Studio",
         "width": 1280,
         "height": 840,
         "minWidth": 1024,
@@ -27,10 +27,27 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["dmg", "app", "nsis"],
     "macOS": {
       "signingIdentity": "-"
     },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    },
+    "fileAssociations": [
+      {
+        "ext": ["karaocraft.json"],
+        "name": "KaraoCraft Project",
+        "description": "KaraoCraft Karaoke Studio Project",
+        "mimeType": "application/json"
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

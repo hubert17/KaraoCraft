@@ -37,11 +37,11 @@ async function openExternal(url: string) {
                 KaraoCraft
               </h2>
               <span class="text-xs font-bold uppercase tracking-wider bg-purple-100 text-brand-purple px-2.5 py-0.5 rounded-full">
-                v0.3.0
+                v0.4.0
               </span>
             </div>
             <p class="text-sm text-slate-500 mt-1">
-              Studio-Grade macOS Karaoke Video Creator &amp; AI Phonetic Lyrics Aligner
+              Studio-Grade Desktop Karaoke Video Creator &amp; AI Phonetic Lyrics Aligner
             </p>
           </div>
         </div>
@@ -99,7 +99,7 @@ async function openExternal(url: string) {
             <div>
               <strong class="text-slate-900">Video Rendering &amp; Subtitles:</strong>
               <div class="text-slate-600 text-xs mt-0.5 leading-relaxed">
-                <strong>FFmpeg</strong>, <strong>libass</strong> (Advanced SubStation Alpha <code>\kf</code> karaoke sweep renderer), and <strong>Apple VideoToolbox</strong> hardware H.264 encoding.
+                <strong>FFmpeg</strong>, <strong>libass</strong> (Advanced SubStation Alpha <code>\kf</code> karaoke sweep renderer), and hardware H.264 encoding (<strong>Apple VideoToolbox</strong>, <strong>NVENC</strong>, <strong>AMF</strong>, <strong>QuickSync</strong>, and <strong>Windows Media Foundation</strong>).
               </div>
             </div>
           </div>

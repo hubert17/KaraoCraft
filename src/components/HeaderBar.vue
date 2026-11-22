@@ -2,6 +2,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { useProjectStore, showAboutModalRef } from '../stores/projectStore';
+import { isMacPlatform, shortcutSaveLabel, shortcutSaveAsLabel } from '../utils/platform';
 import {
   FilePlus2,
   FolderOpen,
@@ -111,7 +112,15 @@ onBeforeUnmount(() => {
     @mousedown="onTitlebarMouseDown"
     @dblclick="onTitlebarDoubleClick"
     class="w-full bg-white border-b border-slate-200 select-none shrink-0 relative cursor-default"
-    :class="project.screen === 'setup' ? 'pt-7 pb-3 px-8' : 'pt-6 pb-2.5 px-6'"
+    :class="
+      project.screen === 'setup'
+        ? isMacPlatform
+          ? 'pt-7 pb-3 px-8'
+          : 'py-3 px-8'
+        : isMacPlatform
+          ? 'pt-6 pb-2.5 px-6'
+          : 'py-2.5 px-6'
+    "
   >
     <input
       ref="loadInputRef"
@@ -164,7 +173,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Editor Screen Header: Left Brand on Musical Staff + Song Badge + Actions (Slide 2 style) -->
-    <div v-else class="w-full musical-staff-bg py-1 flex items-center justify-between gap-4 pl-14">
+    <div
+      v-else
+      class="w-full musical-staff-bg py-1 flex items-center justify-between gap-4"
+      :class="isMacPlatform ? 'pl-14' : 'pl-2'"
+    >
       <div class="flex items-center gap-4">
         <button
           type="button"
@@ -215,8 +228,8 @@ onBeforeUnmount(() => {
             @click="handlePrimarySave"
             :title="
               project.projectFilePath
-                ? `Save to ${project.projectFilePath} (⌘S)`
-                : 'Save Project (⌘S)'
+                ? `Save to ${project.projectFilePath} (${shortcutSaveLabel})`
+                : `Save Project (${shortcutSaveLabel})`
             "
             class="inline-flex items-center gap-1.5 bg-brand-purple hover:bg-brand-purpleHover text-white rounded-l-lg pl-3.5 pr-2.5 py-1.5 text-sm font-semibold transition-colors"
           >
@@ -249,7 +262,7 @@ onBeforeUnmount(() => {
                 <FolderOpen class="w-4 h-4" />
                 <span>Save As…</span>
               </span>
-              <span class="text-xs text-slate-400 font-mono">⇧⌘S</span>
+              <span class="text-xs text-slate-400 font-mono">{{ shortcutSaveAsLabel }}</span>
             </button>
 
             <div

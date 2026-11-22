@@ -465,7 +465,7 @@ export const useProjectStore = defineStore('project', () => {
 
     if (!isTauriEnv.value) {
       melodyGuideStyle.value = 'none';
-      melodyGuideError.value = 'DDSP Melody Guide synthesis runs inside the macOS desktop app.';
+      melodyGuideError.value = 'DDSP Melody Guide synthesis runs inside the desktop app.';
       return;
     }
 
@@ -926,7 +926,7 @@ export const useProjectStore = defineStore('project', () => {
     if (shouldSeparate && vocalFile.value) {
       if (!isTauriEnv.value) {
         separationError.value =
-          'Built-in AI stem extraction runs in the macOS desktop app. Continuing with lyrics sync in browser preview mode.';
+          'Built-in AI stem extraction runs in the desktop app. Continuing with lyrics sync in browser preview mode.';
       } else {
         if (!systemCaps.value.separatorAvailable) {
           await detectSystemCapabilities();
@@ -1664,7 +1664,7 @@ export const useProjectStore = defineStore('project', () => {
         lastEncoderUsed.value = res.encoderUsed;
       } else {
         exportError.value =
-          'Native MP4 hardware rendering runs inside the Tauri macOS desktop app (`npm run tauri dev`). In browser preview mode, you can download the exact .ASS or .LRC karaoke files right below!';
+          'Native MP4 hardware rendering runs inside the Tauri desktop app (`npm run tauri dev`). In browser preview mode, you can download the exact .ASS or .LRC karaoke files right below!';
       }
     } catch (err) {
       exportError.value = err instanceof Error ? err.message : String(err);

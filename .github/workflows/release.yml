@@ -1,4 +1,4 @@
-name: Release macOS DMG
+name: Release Desktop Installers
 
 on:
   push:
@@ -10,8 +10,26 @@ permissions:
   contents: write
 
 jobs:
-  release-macos:
-    runs-on: macos-latest
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon (.dmg)
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            args: '--target aarch64-apple-darwin'
+          - name: Windows x64 (NSIS .exe)
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: '--bundles nsis --target x86_64-pc-windows-msvc'
+          - name: Windows ARM64 (NSIS .exe)
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            args: '--bundles nsis --target aarch64-pc-windows-msvc'
+
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,11 +42,14 @@ jobs:
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          key: ${{ matrix.target }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -36,7 +57,7 @@ jobs:
       - name: Run automated test suite
         run: npm run test
 
-      - name: Build Tauri macOS .app and .dmg
+      - name: Build Tauri Desktop App & Installer
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -44,15 +65,23 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: 'KaraoCraft ${{ github.ref_name }}'
           releaseBody: |
-            ## 🎤 KaraoCraft ${{ github.ref_name }} — macOS Apple Silicon Release
+            ## 🎤 KaraoCraft ${{ github.ref_name }} — macOS & Windows Release
 
-            ### 📦 Installation (macOS)
+            ### 🪟 Installation (Windows x64 & ARM64)
+            1. Download the **`.exe`** installer matching your PC below:
+               - **Windows x64 (Intel / AMD):** `KaraoCraft_*_x64-setup.exe`
+               - **Windows ARM64 (Snapdragon / Copilot+ PC):** `KaraoCraft_*_arm64-setup.exe`
+            2. **Windows Defender SmartScreen Notice:** Because this release is not yet Authenticode-signed, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info** → **Run anyway** to run the per-user installer (no Administrator privileges required).
+            3. **Automatic First-Run Setup:** On first launch, KaraoCraft automatically downloads and configures **FFmpeg (with libass)**, **`uv` + Python 3.12**, **Meta MMS_FA** phonetic forced alignment, and **BS-Roformer / MDX-Net** AI stem separation with one click.
+
+            ### 🍎 Installation (macOS Apple Silicon)
             1. Download the **`.dmg`** asset below (`KaraoCraft_*_aarch64.dmg`) and drag **KaraoCraft.app** into your `/Applications` folder.
             2. **Clear macOS Gatekeeper Quarantine (Required Once):**
                Because this release is not notarized with a paid Apple Developer ID certificate, macOS Gatekeeper will report *"KaraoCraft is damaged and can't be opened"* when downloaded via a browser. Run this command once in **Terminal**:
                ```bash
                xattr -cr /Applications/KaraoCraft.app
                ```
-            3. **Automatic First-Run Setup:** On first launch, KaraoCraft will offer to automatically download and configure its required video engine (**FFmpeg**) and local AI phonetic alignment runtime (**Meta MMS_FA**, `torchaudio`, `uroman`, `pykakasi`) with one click.
+            3. **Automatic First-Run Setup:** On first launch, KaraoCraft offers to automatically download and configure its required video engine (**FFmpeg**) and local AI alignment/separation runtimes with one click.
           releaseDraft: false
           prerelease: false
+          args: ${{ matrix.args }}

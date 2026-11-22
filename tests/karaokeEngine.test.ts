@@ -25,6 +25,7 @@ import {
   hexToAssColor,
   OUTRO_WATERMARK_TEXT,
   parseAndValidateProjectJson,
+  resolveAssFonts,
 } from '../src/services/subtitleExporter.ts';
 
 const LF = String.fromCharCode(10);
@@ -409,6 +410,45 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.ok(assWithBg.includes('Dialogue: 1,'), 'ASS with background image must place lyrics on Layer 1');
     assert.ok(!assWithBg.includes(`${OUTRO_WATERMARK_TEXT}`), 'Short 4s test clip has no Outro card, so no watermark');
 
+    const macFonts = resolveAssFonts('macos');
+    assert.equal(macFonts.main, 'Helvetica Neue');
+    assert.equal(macFonts.clef, 'Apple Symbols');
+    assert.equal(macFonts.brand, 'Snell Roundhand');
+
+    const winFonts = resolveAssFonts('windows');
+    assert.equal(winFonts.main, 'Segoe UI');
+    assert.equal(winFonts.clef, 'Segoe UI Symbol');
+    assert.equal(winFonts.brand, 'Segoe Script');
+
+    const assWin = generateAssSubtitle({
+      title: 'Second Love',
+      artist: 'Takao Kisugi',
+      lines: aligned,
+      options: {
+        aspectRatio: '4:3',
+        bgColor: '#000000',
+        textSize: 32,
+        activeColor: '#3dbeff',
+        unsungColor: '#ffffff',
+        outlineColor: '#004bfa',
+        bold: true,
+        outline: true,
+        hCenter: true,
+        vCenter: true,
+        linesPerFrame: 4,
+        boxLeft: 0.07,
+        boxTop: 0.21,
+        boxWidth: 0.86,
+        boxHeight: 0.58,
+      },
+      durationSec: 4,
+      quality: '720p',
+      platform: 'windows',
+    });
+    assert.ok(assWin.includes('Style: Karaoke,Segoe UI,'), 'Windows ASS should use Segoe UI');
+    assert.ok(assWin.includes('Style: IntroClef,Segoe UI Symbol,'), 'Windows ASS should use Segoe UI Symbol for clef');
+    assert.ok(assWin.includes('Style: IntroBrand,Segoe Script,'), 'Windows ASS should use Segoe Script for brand');
+
     const lrc = generateEnhancedLrc({
       title: 'Second Love',
       artist: 'Takao Kisugi',
@@ -418,7 +458,28 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.ok(lrc.includes('<00:'));
 
     // End-to-end FFmpeg + libass verification if local ffmpeg is installed
-    const ffmpegBin = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : null;
+    const candidateFfmpegs =
+      process.platform === 'win32'
+        ? [
+            path.join(process.env.LOCALAPPDATA || '', 'com.karaocraft.app', 'bin', 'ffmpeg.exe'),
+            'ffmpeg',
+          ]
+        : ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'];
+    let ffmpegBin: string | null = null;
+    for (const candidate of candidateFfmpegs) {
+      if (candidate === 'ffmpeg') {
+        try {
+          execFileSync('ffmpeg', ['-version'], { stdio: 'pipe' });
+          ffmpegBin = 'ffmpeg';
+          break;
+        } catch {
+          // Not on PATH
+        }
+      } else if (fs.existsSync(candidate)) {
+        ffmpegBin = candidate;
+        break;
+      }
+    }
     if (ffmpegBin) {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'karaocraft-test-'));
       try {

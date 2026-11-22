@@ -539,6 +539,35 @@ export function computeBackgroundImageOpacity(
   return ramps[ramps.length - 1].toOpacity;
 }
 
+export interface AssFontFamilySet {
+  main: string;
+  clef: string;
+  brand: string;
+}
+
+export function resolveAssFonts(platform?: 'macos' | 'windows'): AssFontFamilySet {
+  let effective = platform;
+  if (!effective) {
+    const nodePlatform = (globalThis as { process?: { platform?: string } }).process?.platform;
+    const isWin =
+      (typeof navigator !== 'undefined' && /win/i.test(`${navigator.platform || ''} ${navigator.userAgent || ''}`)) ||
+      nodePlatform === 'win32';
+    effective = isWin ? 'windows' : 'macos';
+  }
+  if (effective === 'windows') {
+    return {
+      main: 'Segoe UI',
+      clef: 'Segoe UI Symbol',
+      brand: 'Segoe Script',
+    };
+  }
+  return {
+    main: 'Helvetica Neue',
+    clef: 'Apple Symbols',
+    brand: 'Snell Roundhand',
+  };
+}
+
 /**
  * Generates an ASS v4.00+ karaoke script matching the interactive Options preview stage
  * (aspect ratio, 4-corner bounding box position & line spacing, font size, outline, bold, and \kf sweeps).
@@ -551,6 +580,7 @@ export function generateAssSubtitle(params: {
   durationSec: number;
   quality?: '720p' | '1080p';
   hasBackgroundImage?: boolean;
+  platform?: 'macos' | 'windows';
 }): string {
   const {
     title,
@@ -560,7 +590,9 @@ export function generateAssSubtitle(params: {
     durationSec,
     quality = '1080p',
     hasBackgroundImage = false,
+    platform,
   } = params;
+  const fonts = resolveAssFonts(platform);
   const { width: playResX, height: playResY } = getResolutionDimensions(options.aspectRatio, quality);
   const scaleFactor = playResY / 1080;
 
@@ -579,18 +611,18 @@ export function generateAssSubtitle(params: {
   const marginR = Math.max(20, Math.round((1 - (options.boxLeft + options.boxWidth)) * playResX));
 
   const styles: string[] = [
-    `Style: Karaoke,Helvetica Neue,${fontSizePx},${primaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${outlinePx},0,5,${marginL},${marginR},20,1`,
-    `Style: TitleCard,Helvetica Neue,${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
-    `Style: ArtistCard,Helvetica Neue,${Math.round(fontSizePx * 0.78)},${primaryAss},${primaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${Math.max(0, Number((outlinePx * 0.8).toFixed(1)))},0,5,60,60,20,1`,
-    `Style: IntroStaff,Helvetica Neue,20,&H1CFFF6EB,&H1CFFF6EB,${hexToAssColor(options.outlineColor, '40')},&H80000000,0,0,0,0,100,100,0,0,1,1.8,0,7,0,0,0,1`,
-    `Style: IntroClef,Apple Symbols,${Math.round(fontSizePx * 1.85)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(1.8, Number((outlinePx * 0.55).toFixed(1)))},0,5,40,40,20,1`,
-    `Style: IntroBrand,Snell Roundhand,${Math.round(fontSizePx * 2.15)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,-1,0,0,0,100,100,1.5,0,1,${Math.max(2.0, Number((outlinePx * 0.65).toFixed(1)))},0,5,40,40,20,1`,
-    `Style: CreditWatermark,Helvetica Neue,${Math.max(18, Math.round(fontSizePx * 0.56))},&H80FFFFFF,&H80FFFFFF,&HC0000000,&HC0000000,0,0,0,0,100,100,0,0,1,1.0,1,5,40,40,20,1`,
+    `Style: Karaoke,${fonts.main},${fontSizePx},${primaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${outlinePx},0,5,${marginL},${marginR},20,1`,
+    `Style: TitleCard,${fonts.main},${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
+    `Style: ArtistCard,${fonts.main},${Math.round(fontSizePx * 0.78)},${primaryAss},${primaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${Math.max(0, Number((outlinePx * 0.8).toFixed(1)))},0,5,60,60,20,1`,
+    `Style: IntroStaff,${fonts.main},20,&H1CFFF6EB,&H1CFFF6EB,${hexToAssColor(options.outlineColor, '40')},&H80000000,0,0,0,0,100,100,0,0,1,1.8,0,7,0,0,0,1`,
+    `Style: IntroClef,${fonts.clef},${Math.round(fontSizePx * 1.85)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(1.8, Number((outlinePx * 0.55).toFixed(1)))},0,5,40,40,20,1`,
+    `Style: IntroBrand,${fonts.brand},${Math.round(fontSizePx * 2.15)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,-1,0,0,0,100,100,1.5,0,1,${Math.max(2.0, Number((outlinePx * 0.65).toFixed(1)))},0,5,40,40,20,1`,
+    `Style: CreditWatermark,${fonts.main},${Math.max(18, Math.round(fontSizePx * 0.56))},&H80FFFFFF,&H80FFFFFF,&HC0000000,&HC0000000,0,0,0,0,100,100,0,0,1,1.0,1,5,40,40,20,1`,
   ];
 
   if (hasBackgroundImage) {
     styles.push(
-      `Style: BgDimmer,Helvetica Neue,20,${bgSolidAss},${bgSolidAss},${bgSolidAss},${bgSolidAss},0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1`
+      `Style: BgDimmer,${fonts.main},20,${bgSolidAss},${bgSolidAss},${bgSolidAss},${bgSolidAss},0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1`
     );
   }
 

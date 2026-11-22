@@ -1,13 +1,23 @@
 use serde::{Deserialize, Serialize};
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(not(target_os = "windows"))]
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
+use tauri_plugin_dialog::DialogExt;
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(not(target_os = "windows"))]
 static PREV_VERTICAL_BOUNDS: Mutex<Option<(i32, u32)>> = Mutex::new(None);
 
 #[derive(Serialize, Clone)]
@@ -238,34 +248,137 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn silent_command<S: AsRef<OsStr>>(program: S) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(profile) = env::var("USERPROFILE") {
+            if !profile.trim().is_empty() {
+                return Some(PathBuf::from(profile));
+            }
+        }
+        if let (Ok(drive), Ok(path)) = (env::var("HOMEDRIVE"), env::var("HOMEPATH")) {
+            let combined = format!("{}{}", drive, path);
+            if !combined.trim().is_empty() {
+                return Some(PathBuf::from(combined));
+            }
+        }
+    }
+    env::var("HOME")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .map(PathBuf::from)
+}
+
 fn app_runtime_dir() -> PathBuf {
-    if let Ok(home) = env::var("HOME") {
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("com.karaocraft.app")
-    } else {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            if !local_app_data.trim().is_empty() {
+                return PathBuf::from(local_app_data).join("com.karaocraft.app");
+            }
+        }
+        if let Ok(app_data) = env::var("APPDATA") {
+            if !app_data.trim().is_empty() {
+                return PathBuf::from(app_data).join("com.karaocraft.app");
+            }
+        }
         env::temp_dir().join("com.karaocraft.app")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = user_home_dir() {
+            home.join("Library")
+                .join("Application Support")
+                .join("com.karaocraft.app")
+        } else {
+            env::temp_dir().join("com.karaocraft.app")
+        }
+    }
+}
+
+fn venv_python_path(venv_dir: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        venv_dir.join("Scripts").join("python.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        venv_dir.join("bin").join("python")
+    }
+}
+
+fn build_enriched_path(extra_dirs: &[PathBuf]) -> OsString {
+    let mut dirs: Vec<PathBuf> = extra_dirs.to_vec();
+    #[cfg(not(target_os = "windows"))]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    if let Some(existing) = env::var_os("PATH") {
+        for dir in env::split_paths(&existing) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    env::join_paths(&dirs).unwrap_or_else(|_| env::var_os("PATH").unwrap_or_default())
+}
+
+fn is_windows_store_stub(path: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let lower = path.to_string_lossy().to_lowercase();
+        lower.contains("\\microsoft\\windowsapps\\") || lower.contains("/microsoft/windowsapps/")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        false
     }
 }
 
 fn search_binary(names: &[&str]) -> Option<(String, PathBuf)> {
     let runtime_bin = app_runtime_dir().join("bin");
-    let mut search_dirs: Vec<PathBuf> = vec![
-        runtime_bin,
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        PathBuf::from("/usr/bin"),
-    ];
+    let mut search_dirs: Vec<PathBuf> = vec![runtime_bin];
 
-    if let Ok(home) = env::var("HOME") {
-        search_dirs.insert(1, PathBuf::from(&home).join(".local/bin"));
-        search_dirs.push(PathBuf::from(&home).join("Library/Python/3.11/bin"));
-        search_dirs.push(PathBuf::from(&home).join("Library/Python/3.12/bin"));
-        search_dirs.push(PathBuf::from(&home).join("Library/Python/3.13/bin"));
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(home) = user_home_dir() {
+            search_dirs.push(home.join(".local").join("bin"));
+            search_dirs.push(home.join(".cargo").join("bin"));
+        }
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            let base = PathBuf::from(local_app_data).join("Programs").join("Python");
+            for ver in ["Python312", "Python313", "Python311", "Python312-arm64", "Python313-arm64"] {
+                search_dirs.push(base.join(ver));
+                search_dirs.push(base.join(ver).join("Scripts"));
+            }
+        }
     }
 
-    if let Ok(path_var) = env::var("PATH") {
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = user_home_dir() {
+            search_dirs.push(home.join(".local/bin"));
+            search_dirs.push(home.join("Library/Python/3.11/bin"));
+            search_dirs.push(home.join("Library/Python/3.12/bin"));
+            search_dirs.push(home.join("Library/Python/3.13/bin"));
+        }
+        search_dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        search_dirs.push(PathBuf::from("/usr/local/bin"));
+        search_dirs.push(PathBuf::from("/usr/bin"));
+    }
+
+    if let Some(path_var) = env::var_os("PATH") {
         for dir in env::split_paths(&path_var) {
             if !search_dirs.contains(&dir) {
                 search_dirs.push(dir);
@@ -275,9 +388,29 @@ fn search_binary(names: &[&str]) -> Option<(String, PathBuf)> {
 
     for &name in names {
         for dir in &search_dirs {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some((name.to_string(), candidate));
+            #[cfg(target_os = "windows")]
+            {
+                let mut file_variants: Vec<String> = Vec::with_capacity(3);
+                if name.to_lowercase().ends_with(".exe") {
+                    file_variants.push(name.to_string());
+                } else {
+                    file_variants.push(format!("{}.exe", name));
+                    file_variants.push(format!("{}.cmd", name));
+                    file_variants.push(format!("{}.bat", name));
+                }
+                for variant in file_variants {
+                    let candidate = dir.join(variant);
+                    if candidate.is_file() && !is_windows_store_stub(&candidate) {
+                        return Some((name.to_string(), candidate));
+                    }
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some((name.to_string(), candidate));
+                }
             }
         }
     }
@@ -285,7 +418,7 @@ fn search_binary(names: &[&str]) -> Option<(String, PathBuf)> {
 }
 
 fn check_ffmpeg_libass(ffmpeg_path: &Path) -> bool {
-    if let Ok(out) = Command::new(ffmpeg_path).arg("-filters").output() {
+    if let Ok(out) = silent_command(ffmpeg_path).arg("-filters").output() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         return stdout.contains(" ass ") || stdout.contains(" subtitles ");
     }
@@ -323,36 +456,71 @@ fn unique_stamp() -> u128 {
         .unwrap_or(0)
 }
 
-fn find_mms_python() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = vec![
-        app_runtime_dir().join("venv/bin/python"),
-        app_runtime_dir().join("venv/bin/python3"),
-    ];
-    if let Ok(home) = env::var("HOME") {
-        let home_path = PathBuf::from(&home);
-        candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python"));
-        candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python3"));
+fn collect_python_candidates(include_separator_venv: bool) -> Vec<PathBuf> {
+    let runtime_dir = app_runtime_dir();
+    let mut candidates: Vec<PathBuf> = vec![venv_python_path(&runtime_dir.join("venv"))];
+    #[cfg(not(target_os = "windows"))]
+    {
+        candidates.push(runtime_dir.join("venv/bin/python3"));
     }
-    if let Some((_, whisper_bin)) = search_binary(&["whisper"]) {
-        if let Ok(head) = fs::read_to_string(&whisper_bin) {
-            if let Some(first_line) = head.lines().next() {
-                if let Some(rest) = first_line.strip_prefix("#!") {
-                    if let Some(py_token) = rest.split_whitespace().next() {
-                        candidates.push(PathBuf::from(py_token));
+    if include_separator_venv {
+        candidates.push(venv_python_path(&runtime_dir.join("separator-venv")));
+        #[cfg(not(target_os = "windows"))]
+        {
+            candidates.push(runtime_dir.join("separator-venv/bin/python3"));
+        }
+    }
+    if let Some(home_path) = user_home_dir() {
+        #[cfg(target_os = "windows")]
+        {
+            candidates.push(home_path.join("pipx/venvs/audio-separator/Scripts/python.exe"));
+            candidates.push(home_path.join("pipx/venvs/openai-whisper/Scripts/python.exe"));
+            candidates.push(home_path.join(".local/pipx/venvs/audio-separator/Scripts/python.exe"));
+            candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/Scripts/python.exe"));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            candidates.push(home_path.join(".local/pipx/venvs/audio-separator/bin/python"));
+            candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python"));
+            candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python3"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some((_, whisper_bin)) = search_binary(&["whisper"]) {
+            if let Ok(head) = fs::read_to_string(&whisper_bin) {
+                if let Some(first_line) = head.lines().next() {
+                    if let Some(rest) = first_line.strip_prefix("#!") {
+                        if let Some(py_token) = rest.split_whitespace().next() {
+                            candidates.push(PathBuf::from(py_token));
+                        }
                     }
                 }
             }
         }
+        candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
+        candidates.push(PathBuf::from("/usr/local/bin/python3"));
     }
-    candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
-    candidates.push(PathBuf::from("/usr/local/bin/python3"));
+    if let Some((_, sys_py)) = search_binary(&["python", "python3"]) {
+        candidates.push(sys_py);
+    }
 
+    let mut deduped: Vec<PathBuf> = Vec::with_capacity(candidates.len());
     for py in candidates {
+        if !is_windows_store_stub(&py) && !deduped.contains(&py) {
+            deduped.push(py);
+        }
+    }
+    deduped
+}
+
+fn find_mms_python() -> Option<PathBuf> {
+    for py in collect_python_candidates(false) {
         if !py.is_file() {
             continue;
         }
         // Check if torchaudio and uroman are importable in this python environment
-        if let Ok(status) = Command::new(&py)
+        if let Ok(status) = silent_command(&py)
             .args(["-c", "import torchaudio, uroman"])
             .status()
         {
@@ -389,11 +557,17 @@ def main():
         return
 
     cmd = [ffmpeg_bin, "-v", "error", "-i", audio_path, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"]
-    raw_pcm = subprocess.check_output(cmd)
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    raw_pcm = subprocess.check_output(cmd, creationflags=creationflags)
     samples = np.frombuffer(raw_pcm, dtype=np.float32).copy()
     duration = len(samples) / 16000.0
 
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
     model = bundle.get_model(with_star=True).to(device)
     model.eval()
 
@@ -486,25 +660,11 @@ if __name__ == "__main__":
 "#;
 
 fn find_separator_python() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = vec![
-        app_runtime_dir().join("venv/bin/python"),
-        app_runtime_dir().join("venv/bin/python3"),
-        app_runtime_dir().join("separator-venv/bin/python"),
-        app_runtime_dir().join("separator-venv/bin/python3"),
-    ];
-    if let Ok(home) = env::var("HOME") {
-        let home_path = PathBuf::from(&home);
-        candidates.push(home_path.join(".local/pipx/venvs/audio-separator/bin/python"));
-        candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python"));
-    }
-    candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
-    candidates.push(PathBuf::from("/usr/local/bin/python3"));
-
-    for py in candidates {
+    for py in collect_python_candidates(true) {
         if !py.is_file() {
             continue;
         }
-        if let Ok(status) = Command::new(&py)
+        if let Ok(status) = silent_command(&py)
             .args(["-c", "from audio_separator.separator import Separator"])
             .status()
         {
@@ -819,14 +979,9 @@ async fn separate_audio_stems(
         };
 
         let bin_dir = app_runtime_dir().join("bin");
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{}",
-            bin_dir.display(),
-            existing_path
-        );
+        let enriched_path = build_enriched_path(&[bin_dir]);
 
-        let mut child = Command::new(&py_path)
+        let mut child = silent_command(&py_path)
             .env("PATH", &enriched_path)
             .env("PYTHONUNBUFFERED", "1")
             .arg(&script_path)
@@ -955,24 +1110,11 @@ async fn separate_audio_stems(
 }
 
 fn find_melody_python() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = vec![
-        app_runtime_dir().join("venv/bin/python"),
-        app_runtime_dir().join("venv/bin/python3"),
-        app_runtime_dir().join("separator-venv/bin/python"),
-    ];
-    if let Ok(home) = env::var("HOME") {
-        let home_path = PathBuf::from(&home);
-        candidates.push(home_path.join(".local/pipx/venvs/audio-separator/bin/python"));
-        candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python"));
-    }
-    candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
-    candidates.push(PathBuf::from("/usr/local/bin/python3"));
-
-    for py in candidates {
+    for py in collect_python_candidates(true) {
         if !py.is_file() {
             continue;
         }
-        if let Ok(status) = Command::new(&py)
+        if let Ok(status) = silent_command(&py)
             .args(["-c", "import numpy, scipy, soundfile"])
             .status()
         {
@@ -995,7 +1137,8 @@ def decode_mono_pcm(audio_path, sr, ffmpeg_bin):
         ffmpeg_bin, "-v", "error", "-i", audio_path,
         "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"
     ]
-    raw = subprocess.check_output(cmd)
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    raw = subprocess.check_output(cmd, creationflags=creationflags)
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 def extract_f0_100hz(audio_16k):
@@ -1011,7 +1154,12 @@ def extract_f0_100hz(audio_16k):
         import torch
         import torchfcpe
 
-        device = "mps" if torch.backends.mps.is_available() else "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            device = "mps"
+        else:
+            device = "cpu"
         model = torchfcpe.spawn_bundled_infer_model(device=device)
 
         # Process in 60s chunks with 1s overlap to keep MPS memory bounded on long songs
@@ -1422,7 +1570,7 @@ async fn generate_melody_guide(
             );
         };
         let Some((_, ffmpeg_path)) = search_binary(&["ffmpeg"]) else {
-            return Err("FFmpeg was not found on your Mac. Install it via First-Run Setup.".to_string());
+            return Err("FFmpeg was not found. Install it via First-Run Studio Setup.".to_string());
         };
 
         let style = if request.style.trim().eq_ignore_ascii_case("synth") {
@@ -1513,14 +1661,9 @@ async fn generate_melody_guide(
             .to_string();
 
         let bin_dir = app_runtime_dir().join("bin");
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{}",
-            bin_dir.display(),
-            existing_path
-        );
+        let enriched_path = build_enriched_path(&[bin_dir]);
 
-        let out = Command::new(&py_path)
+        let out = silent_command(&py_path)
             .env("PATH", &enriched_path)
             .arg(&script_path)
             .arg(&vocal_input_path)
@@ -1609,8 +1752,7 @@ async fn transcribe_whisper_words(
         fs::write(&audio_path, audio_bytes)
             .map_err(|e| format!("Failed to write temp audio file: {}", e))?;
 
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!("/opt/homebrew/bin:/usr/local/bin:{}", existing_path);
+        let enriched_path = build_enriched_path(&[app_runtime_dir().join("bin")]);
 
         // Tier 1: MMS_FA Phonetic Forced Alignment (when lyric_words & torchaudio+uroman are available)
         if let Some(ref req_words) = lyric_words {
@@ -1628,7 +1770,7 @@ async fn transcribe_whisper_words(
                             .and_then(|s| fs::write(&words_in_path, s).ok())
                             .is_some()
                     {
-                        let run = Command::new(&py_path)
+                        let run = silent_command(&py_path)
                             .env("PATH", &enriched_path)
                             .arg(&script_path)
                             .arg(&audio_path)
@@ -1695,8 +1837,8 @@ async fn transcribe_whisper_words(
             });
         };
 
-        let mut cmd = Command::new(&engine_path);
-        cmd.env("PATH", enriched_path)
+        let mut cmd = silent_command(&engine_path);
+        cmd.env("PATH", &enriched_path)
             .arg(&audio_path)
             .arg("--word_timestamps")
             .arg("True")
@@ -1764,7 +1906,7 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
     tauri::async_runtime::spawn_blocking(move || {
         let Some((_, ffmpeg_path)) = search_binary(&["ffmpeg"]) else {
             return Err(
-                "FFmpeg was not found on your Mac. Install it via `brew install ffmpeg`."
+                "FFmpeg was not found. Install it via First-Run Studio Setup."
                     .to_string(),
             );
         };
@@ -1876,12 +2018,12 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             || (backing_vocal_path.is_some() && backing_gain_db >= 3.0)
             || (melody_guide_path.is_some() && melody_gain_db >= 3.0);
 
-        let home_dir = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-        let downloads_dir = PathBuf::from(&home_dir).join("Downloads");
+        let home_dir = user_home_dir().unwrap_or_else(env::temp_dir);
+        let downloads_dir = home_dir.join("Downloads");
         let target_dir = if downloads_dir.is_dir() {
             downloads_dir
         } else {
-            PathBuf::from(&home_dir)
+            home_dir
         };
 
         let base_name = sanitize_filename(&request.output_filename);
@@ -1935,7 +2077,7 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
                             "[1:v]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1[fg];[0:v][fg]overlay=0:0:shortest=1",
                             request.width, request.height, request.width, request.height
                         );
-                        let prep_run = Command::new(&ffmpeg_path)
+                        let prep_run = silent_command(&ffmpeg_path)
                             .current_dir(&work_dir)
                             .args(["-y", "-f", "lavfi", "-i", &base_color_1s, "-i"])
                             .arg(&raw_bg_path)
@@ -1956,7 +2098,7 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
         let bitrate = if request.height >= 1080 { "8M" } else { "4M" };
 
         let build_render_cmd = |video_codec_args: &[&str]| -> Command {
-            let mut cmd = Command::new(&ffmpeg_path);
+            let mut cmd = silent_command(&ffmpeg_path);
             cmd.current_dir(&work_dir).arg("-y");
             if let Some(ref bg_img) = prepared_bg_path {
                 cmd.args(["-loop", "1", "-framerate", "30", "-t", &duration_str, "-i"])
@@ -2032,16 +2174,43 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             cmd
         };
 
-        // Attempt 1: Apple Silicon Hardware Encoder (h264_videotoolbox)
-        let hw_run = build_render_cmd(&["-c:v", "h264_videotoolbox", "-b:v", bitrate]).output();
+        // Attempt 1: Platform-native Hardware H.264 Encoders
+        let available_encoders = silent_command(&ffmpeg_path)
+            .args(["-hide_banner", "-encoders"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
 
-        if let Ok(out) = hw_run {
-            if out.status.success() && output_path.is_file() {
-                let _ = fs::remove_dir_all(&work_dir);
-                return Ok(RenderMp4Response {
-                    output_path: output_path.to_string_lossy().to_string(),
-                    encoder_used: "Apple VideoToolbox (Hardware H.264)".to_string(),
-                });
+        #[cfg(target_os = "macos")]
+        let hw_candidates: &[(&str, &str)] = &[("h264_videotoolbox", "Apple VideoToolbox (Hardware H.264)")];
+
+        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+        let hw_candidates: &[(&str, &str)] = &[("h264_mf", "Windows Media Foundation (Hardware H.264)")];
+
+        #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
+        let hw_candidates: &[(&str, &str)] = &[
+            ("h264_nvenc", "NVIDIA NVENC (Hardware H.264)"),
+            ("h264_amf", "AMD AMF (Hardware H.264)"),
+            ("h264_qsv", "Intel QuickSync (Hardware H.264)"),
+            ("h264_mf", "Windows Media Foundation (Hardware H.264)"),
+        ];
+
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let hw_candidates: &[(&str, &str)] = &[];
+
+        for &(codec, label) in hw_candidates {
+            if !available_encoders.contains(codec) {
+                continue;
+            }
+            let hw_run = build_render_cmd(&["-c:v", codec, "-b:v", bitrate]).output();
+            if let Ok(out) = hw_run {
+                if out.status.success() && output_path.is_file() {
+                    let _ = fs::remove_dir_all(&work_dir);
+                    return Ok(RenderMp4Response {
+                        output_path: output_path.to_string_lossy().to_string(),
+                        encoder_used: label.to_string(),
+                    });
+                }
             }
         }
 
@@ -2062,10 +2231,8 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
                 .into_iter()
                 .rev()
                 .collect::<Vec<_>>()
-                .join("
-");
-            return Err(format!("FFmpeg video render failed:
-{}", tail));
+                .join("\n");
+            return Err(format!("FFmpeg video render failed:\n{}", tail));
         }
 
         Ok(RenderMp4Response {
@@ -2083,11 +2250,30 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
     if !target.exists() {
         return Err("File no longer exists at path.".to_string());
     }
-    Command::new("open")
-        .arg("-R")
-        .arg(&target)
-        .spawn()
-        .map_err(|e| format!("Failed to reveal file in Finder: {}", e))?;
+    #[cfg(target_os = "windows")]
+    {
+        let arg = format!("/select,\"{}\"", target.to_string_lossy());
+        Command::new("explorer.exe")
+            .raw_arg(arg)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal file in Explorer: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg("-R")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal file in Finder: {}", e))?;
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let parent = target.parent().unwrap_or(&target);
+        Command::new("xdg-open")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal file: {}", e))?;
+    }
     Ok(())
 }
 
@@ -2098,8 +2284,7 @@ fn find_audio_path_on_disk(file_name: &str, file_size: Option<u64>) -> Option<Pa
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(home) = env::var("HOME") {
-        let home_pb = PathBuf::from(&home);
+    if let Some(home_pb) = user_home_dir() {
         for sub in ["Downloads", "Music", "Pictures", "Desktop", "Documents"] {
             let p = home_pb.join(sub).join(trimmed);
             if p.is_file() {
@@ -2108,15 +2293,18 @@ fn find_audio_path_on_disk(file_name: &str, file_size: Option<u64>) -> Option<Pa
         }
     }
 
-    let escaped = trimmed.replace('\'', "\\'");
-    let query = format!("kMDItemFSName == '{}'", escaped);
-    if let Ok(out) = Command::new("mdfind").arg(&query).output() {
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            for line in stdout.lines() {
-                let p = PathBuf::from(line.trim());
-                if p.is_file() && !candidates.contains(&p) {
-                    candidates.push(p);
+    #[cfg(target_os = "macos")]
+    {
+        let escaped = trimmed.replace('\'', "\\'");
+        let query = format!("kMDItemFSName == '{}'", escaped);
+        if let Ok(out) = Command::new("mdfind").arg(&query).output() {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    let p = PathBuf::from(line.trim());
+                    if p.is_file() && !candidates.contains(&p) {
+                        candidates.push(p);
+                    }
                 }
             }
         }
@@ -2181,18 +2369,38 @@ fn read_image_payload_from_path(target_path: &Path) -> Result<LocalAudioFilePayl
         .unwrap_or("background.png")
         .to_string();
 
-    // If user selected HEIC/HEIF/TIFF on macOS, convert in-memory bytes via `sips` so WebView & FFmpeg render seamlessly
+    // If user selected HEIC/HEIF/TIFF, convert to PNG so WebView & FFmpeg render seamlessly
     if matches!(ext.as_str(), "heic" | "heif" | "tif" | "tiff") {
         let tmp_png = env::temp_dir().join(format!("karaocraft_bg_{}.png", unique_stamp()));
-        let sips_ok = Command::new("sips")
-            .args(["-s", "format", "png"])
-            .arg(target_path)
-            .arg("--out")
-            .arg(&tmp_png)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if sips_ok && tmp_png.is_file() {
+        let converted_ok = {
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("sips")
+                    .args(["-s", "format", "png"])
+                    .arg(target_path)
+                    .arg("--out")
+                    .arg(&tmp_png)
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                if let Some((_, ffmpeg_path)) = search_binary(&["ffmpeg"]) {
+                    silent_command(&ffmpeg_path)
+                        .args(["-y", "-v", "error", "-i"])
+                        .arg(target_path)
+                        .args(["-frames:v", "1"])
+                        .arg(&tmp_png)
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false)
+                } else {
+                    false
+                }
+            }
+        };
+        if converted_ok && tmp_png.is_file() {
             if let Ok(png_bytes) = fs::read(&tmp_png) {
                 let _ = fs::remove_file(&tmp_png);
                 return Ok(LocalAudioFilePayload {
@@ -2268,43 +2476,34 @@ async fn read_local_image_file(
 
 #[tauri::command]
 async fn open_image_dialog(
+    app: tauri::AppHandle,
     prompt: Option<String>,
     initial_dir: Option<String>,
 ) -> Result<Option<LocalAudioFilePayload>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let default_pictures = env::var("HOME")
-            .ok()
-            .map(|h| PathBuf::from(h).join("Pictures").to_string_lossy().to_string());
+        let default_pictures = user_home_dir()
+            .map(|h| h.join("Pictures").to_string_lossy().to_string());
         let start_dir = resolve_dialog_dir(initial_dir.as_deref(), default_pictures.as_deref());
         let title = prompt.unwrap_or_else(|| "Select Background Image".to_string());
 
-        let script = r#"
-            on run argv
-                set dlgPrompt to item 1 of argv
-                set defDir to POSIX file (item 2 of argv)
-                try
-                    set chosenFile to choose file with prompt dlgPrompt of type {"public.image", "png", "jpg", "jpeg", "webp", "heic", "bmp", "gif", "tiff"} default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
-
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(&title)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open image file dialog: {}", e))?;
-
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
-            return Ok(None);
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(&title)
+            .add_filter(
+                "Images",
+                &["png", "jpg", "jpeg", "webp", "heic", "heif", "bmp", "gif", "tif", "tiff"],
+            );
+        if start_dir.is_dir() {
+            dialog = dialog.set_directory(&start_dir);
         }
 
-        let target_path = PathBuf::from(&chosen);
+        let Some(picked) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let target_path = picked
+            .into_path()
+            .map_err(|e| format!("Invalid image path returned by dialog: {}", e))?;
         let payload = read_image_payload_from_path(&target_path)?;
         Ok(Some(payload))
     })
@@ -2506,15 +2705,16 @@ fn resolve_dialog_dir(primary: Option<&str>, fallback: Option<&str>) -> PathBuf 
             }
         }
     }
-    env::var("HOME")
-        .ok()
-        .map(|h| PathBuf::from(h).join("Downloads"))
+    user_home_dir()
+        .map(|h| h.join("Downloads"))
         .filter(|d| d.is_dir())
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .or_else(user_home_dir)
+        .unwrap_or_else(env::temp_dir)
 }
 
 #[tauri::command]
 async fn open_audio_dialog(
+    app: tauri::AppHandle,
     prompt: Option<String>,
     initial_dir: Option<String>,
 ) -> Result<Option<LocalAudioFilePayload>, String> {
@@ -2522,33 +2722,29 @@ async fn open_audio_dialog(
         let start_dir = resolve_dialog_dir(initial_dir.as_deref(), None);
         let title = prompt.unwrap_or_else(|| "Select Audio File".to_string());
 
-        let script = r#"
-            on run argv
-                set dlgPrompt to item 1 of argv
-                set defDir to POSIX file (item 2 of argv)
-                try
-                    set chosenFile to choose file with prompt dlgPrompt of type {"public.audio", "public.movie", "wav", "mp3", "m4a", "flac", "aac", "ogg", "opus", "mp4"} default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
-
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(&title)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open audio file dialog: {}", e))?;
-
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
-            return Ok(None);
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(&title)
+            .add_filter(
+                "Audio & Video",
+                &[
+                    "wav", "mp3", "m4a", "flac", "aac", "ogg", "opus", "mp4", "mov", "mkv", "webm",
+                    "aif", "aiff",
+                ],
+            );
+        if start_dir.is_dir() {
+            dialog = dialog.set_directory(&start_dir);
         }
 
-        let target_path = PathBuf::from(&chosen);
+        let Some(picked) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let target_path = picked
+            .into_path()
+            .map_err(|e| format!("Invalid audio path returned by dialog: {}", e))?;
+        let chosen = target_path.to_string_lossy().to_string();
+
         let bytes = fs::read(&target_path).map_err(|e| {
             format!(
                 "Could not read audio file '{}': {}",
@@ -2576,34 +2772,30 @@ async fn open_audio_dialog(
 
 #[tauri::command]
 async fn open_project_dialog(
+    app: tauri::AppHandle,
     initial_dir: Option<String>,
 ) -> Result<Option<OpenedProjectFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let start_dir = resolve_dialog_dir(initial_dir.as_deref(), None);
-        let script = r#"
-            on run argv
-                set defDir to POSIX file (item 1 of argv)
-                try
-                    set chosenFile to choose file with prompt "Open KaraoCraft Project (.json)" of type {"json", "public.json"} default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open file dialog: {}", e))?;
 
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
-            return Ok(None);
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title("Open KaraoCraft Project (.json)")
+            .add_filter("KaraoCraft Project", &["json"]);
+        if start_dir.is_dir() {
+            dialog = dialog.set_directory(&start_dir);
         }
 
-        let content = fs::read_to_string(&chosen)
+        let Some(picked) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let target_path = picked
+            .into_path()
+            .map_err(|e| format!("Invalid project path returned by dialog: {}", e))?;
+        let chosen = target_path.to_string_lossy().to_string();
+
+        let content = fs::read_to_string(&target_path)
             .map_err(|e| format!("Could not read project file '{}': {}", chosen, e))?;
 
         Ok(Some(OpenedProjectFile {
@@ -2617,6 +2809,7 @@ async fn open_project_dialog(
 
 #[tauri::command]
 async fn save_project_dialog(
+    app: tauri::AppHandle,
     default_name: String,
     current_path: Option<String>,
     initial_dir: Option<String>,
@@ -2625,31 +2818,23 @@ async fn save_project_dialog(
     tauri::async_runtime::spawn_blocking(move || {
         let start_dir = resolve_dialog_dir(current_path.as_deref(), initial_dir.as_deref());
 
-        let script = r#"
-            on run argv
-                set defName to item 1 of argv
-                set defDir to POSIX file (item 2 of argv)
-                try
-                    set chosenFile to choose file name with prompt "Save KaraoCraft Project (.karaocraft.json)" default name defName default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
-
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(&default_name)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open save dialog: {}", e))?;
-
-        let mut chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
-            return Ok(None);
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title("Save KaraoCraft Project (.karaocraft.json)")
+            .set_file_name(&default_name)
+            .add_filter("KaraoCraft Project", &["json"]);
+        if start_dir.is_dir() {
+            dialog = dialog.set_directory(&start_dir);
         }
+
+        let Some(picked) = dialog.blocking_save_file() else {
+            return Ok(None);
+        };
+        let target_path = picked
+            .into_path()
+            .map_err(|e| format!("Invalid save path returned by dialog: {}", e))?;
+        let mut chosen = target_path.to_string_lossy().to_string();
 
         if !chosen.to_lowercase().ends_with(".json") {
             chosen.push_str(".karaocraft.json");
@@ -2682,52 +2867,322 @@ fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 fn toggle_window_maximize(window: tauri::WebviewWindow) -> Result<(), String> {
-    if window.is_maximized().unwrap_or(false) {
-        let _ = window.unmaximize();
+    #[cfg(target_os = "windows")]
+    {
+        if window.is_maximized().unwrap_or(false) {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        } else {
+            window.maximize().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if window.is_maximized().unwrap_or(false) {
+            let _ = window.unmaximize();
+        }
+
+        let monitor = window
+            .current_monitor()
+            .map_err(|e| e.to_string())?
+            .or_else(|| window.primary_monitor().ok().flatten())
+            .ok_or_else(|| "No monitor found".to_string())?;
+
+        let work = monitor.work_area();
+        let work_y = work.position.y;
+        let work_h = work.size.height;
+
+        let pos = window.outer_position().map_err(|e| e.to_string())?;
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        let keep_x = pos.x;
+        let keep_w = size.width;
+
+        let mut guard = PREV_VERTICAL_BOUNDS
+            .lock()
+            .map_err(|_| "Lock error".to_string())?;
+
+        let is_full_height =
+            (pos.y - work_y).abs() <= 24 && (size.height as i32 - work_h as i32).abs() <= 24;
+
+        if is_full_height {
+            if let Some((saved_y, saved_h)) = guard.take() {
+                let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+                    keep_w, saved_h,
+                )));
+                let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                    keep_x, saved_y,
+                )));
+                return Ok(());
+            }
+        }
+
+        *guard = Some((pos.y, size.height));
+        let target_pos = tauri::Position::Physical(tauri::PhysicalPosition::new(keep_x, work_y));
+        let target_size = tauri::Size::Physical(tauri::PhysicalSize::new(keep_w, work_h));
+        window.set_position(target_pos).map_err(|e| e.to_string())?;
+        window.set_size(target_size).map_err(|e| e.to_string())?;
+        window.set_position(target_pos).map_err(|e| e.to_string())?;
+
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn download_and_extract_windows_binary(url: &str, bin_dir: &Path, target_exe: &str) -> bool {
+    let ps_script = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$url = $env:KC_DL_URL
+$binDir = $env:KC_BIN_DIR
+$targetExe = $env:KC_TARGET_EXE
+$tmpRoot = Join-Path $env:TEMP ("karaocraft_dl_" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
+try {
+    $zipFile = Join-Path $tmpRoot "pkg.zip"
+    Invoke-WebRequest -Uri $url -OutFile $zipFile -UseBasicParsing
+    $extractDir = Join-Path $tmpRoot "extracted"
+    Expand-Archive -Path $zipFile -DestinationPath $extractDir -Force
+    $found = Get-ChildItem -Path $extractDir -Recurse -Filter $targetExe -File | Select-Object -First 1
+    if (-not $found) { exit 1 }
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+    Copy-Item -Path $found.FullName -Destination (Join-Path $binDir $targetExe) -Force
+    # Copy any sibling DLLs if a shared build was provided
+    Get-ChildItem -Path $found.DirectoryName -Filter "*.dll" -File | ForEach-Object {
+        Copy-Item -Path $_.FullName -Destination (Join-Path $binDir $_.Name) -Force
+    }
+} finally {
+    Remove-Item -Path $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+"#;
+    silent_command("powershell")
+        .env("KC_DL_URL", url)
+        .env("KC_BIN_DIR", bin_dir)
+        .env("KC_TARGET_EXE", target_exe)
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+fn resolve_windows_arm64_ffmpeg_url() -> Option<String> {
+    let ps_script = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$headers = @{ 'User-Agent' = 'KaraoCraft-Installer' }
+$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/tordona/ffmpeg-win-arm64/releases/latest' -Headers $headers
+$asset = $rel.assets | Where-Object { $_.name -match '\.zip$' -and $_.name -match 'essential|gpl' } | Select-Object -First 1
+if (-not $asset) {
+    $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
+}
+if ($asset) { Write-Output $asset.browser_download_url }
+"#;
+    silent_command("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| s.starts_with("https://"))
+}
+
+#[cfg(target_os = "windows")]
+fn install_ffmpeg_windows(bin_dir: &Path, emit_progress: &impl Fn(&str, u8, &str)) {
+    let target_ffmpeg = bin_dir.join("ffmpeg.exe");
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        emit_progress("ffmpeg", 16, "Downloading native Windows ARM64 FFmpeg (with libass)...");
+        if let Some(arm_url) = resolve_windows_arm64_ffmpeg_url() {
+            if download_and_extract_windows_binary(&arm_url, bin_dir, "ffmpeg.exe")
+                && target_ffmpeg.is_file()
+                && check_ffmpeg_libass(&target_ffmpeg)
+            {
+                return;
+            }
+        }
+        emit_progress("ffmpeg", 22, "Falling back to Windows x64 FFmpeg (Prism compatible)...");
     }
 
-    let monitor = window
-        .current_monitor()
-        .map_err(|e| e.to_string())?
-        .or_else(|| window.primary_monitor().ok().flatten())
-        .ok_or_else(|| "No monitor found".to_string())?;
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        emit_progress("ffmpeg", 18, "Downloading FFmpeg for Windows (with libass)...");
+    }
 
-    let work = monitor.work_area();
-    let work_y = work.position.y;
-    let work_h = work.size.height;
-
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-    let keep_x = pos.x;
-    let keep_w = size.width;
-
-    let mut guard = PREV_VERTICAL_BOUNDS
-        .lock()
-        .map_err(|_| "Lock error".to_string())?;
-
-    let is_full_height =
-        (pos.y - work_y).abs() <= 24 && (size.height as i32 - work_h as i32).abs() <= 24;
-
-    if is_full_height {
-        if let Some((saved_y, saved_h)) = guard.take() {
-            let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
-                keep_w, saved_h,
-            )));
-            let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-                keep_x, saved_y,
-            )));
-            return Ok(());
+    let x64_urls = [
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+    ];
+    for url in x64_urls {
+        if download_and_extract_windows_binary(url, bin_dir, "ffmpeg.exe")
+            && target_ffmpeg.is_file()
+            && check_ffmpeg_libass(&target_ffmpeg)
+        {
+            return;
         }
     }
+}
 
-    *guard = Some((pos.y, size.height));
-    let target_pos = tauri::Position::Physical(tauri::PhysicalPosition::new(keep_x, work_y));
-    let target_size = tauri::Size::Physical(tauri::PhysicalSize::new(keep_w, work_h));
-    window.set_position(target_pos).map_err(|e| e.to_string())?;
-    window.set_size(target_size).map_err(|e| e.to_string())?;
-    window.set_position(target_pos).map_err(|e| e.to_string())?;
+#[cfg(target_os = "windows")]
+fn install_uv_windows(bin_dir: &Path) -> PathBuf {
+    #[cfg(target_arch = "aarch64")]
+    let uv_zip_url = "https://github.com/astral-sh/uv/releases/latest/download/uv-aarch64-pc-windows-msvc.zip";
+    #[cfg(not(target_arch = "aarch64"))]
+    let uv_zip_url = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip";
 
-    Ok(())
+    let target_uv = bin_dir.join("uv.exe");
+    if download_and_extract_windows_binary(uv_zip_url, bin_dir, "uv.exe") && target_uv.is_file() {
+        return target_uv;
+    }
+
+    // Fallback to official PowerShell installer
+    let ps_fallback = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$env:UV_INSTALL_DIR = $env:KC_BIN_DIR
+Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+"#;
+    let _ = silent_command("powershell")
+        .env("KC_BIN_DIR", bin_dir)
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_fallback])
+        .status();
+    target_uv
+}
+
+#[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
+fn has_nvidia_gpu() -> bool {
+    silent_command("nvidia-smi")
+        .arg("-L")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn run_uv_pip_install(
+    uv_bin: &Path,
+    enriched_path: &OsStr,
+    python_bin: &Path,
+    extra_args: &[&str],
+    packages: &[&str],
+) -> bool {
+    let mut cmd = silent_command(uv_bin);
+    cmd.env("PATH", enriched_path)
+        .args(["pip", "install", "--python"])
+        .arg(python_bin)
+        .args(extra_args)
+        .args(packages);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+fn create_uv_venv(uv_bin: &Path, enriched_path: &OsStr, python_spec: &str, venv_dir: &Path) -> bool {
+    silent_command(uv_bin)
+        .env("PATH", enriched_path)
+        .args(["venv", "--clear", "--python", python_spec])
+        .arg(venv_dir)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn install_ai_packages_into_venvs(
+    uv_bin: &Path,
+    enriched_path: &OsStr,
+    runtime_dir: &Path,
+    venv_py: &Path,
+    python_spec: &str,
+    need_mms: bool,
+    need_sep: bool,
+    extra_args: &[&str],
+    sep_pkg: &str,
+    emit_progress: &impl Fn(&str, u8, &str),
+) -> bool {
+    let sep_venv_dir = runtime_dir.join("separator-venv");
+    let sep_py = venv_python_path(&sep_venv_dir);
+
+    if need_mms && need_sep {
+        emit_progress(
+            "packages",
+            58,
+            "Installing PyTorch Audio, phonetic aligner & BS-Roformer stem separator...",
+        );
+        let unified_pkgs = [
+            sep_pkg,
+            "scipy>=1.16",
+            "audioread",
+            "torchfcpe",
+            "torchaudio",
+            "uroman",
+            "pykakasi",
+            "numpy",
+        ];
+        if run_uv_pip_install(uv_bin, enriched_path, venv_py, extra_args, &unified_pkgs) {
+            return true;
+        }
+        // Fallback: install MMS_FA in main venv and audio-separator in dedicated separator-venv
+        let mms_ok = run_uv_pip_install(
+            uv_bin,
+            enriched_path,
+            venv_py,
+            extra_args,
+            &["torchaudio", "uroman", "pykakasi", "numpy"],
+        );
+        if !mms_ok {
+            return false;
+        }
+        if !create_uv_venv(uv_bin, enriched_path, python_spec, &sep_venv_dir) {
+            return false;
+        }
+        return run_uv_pip_install(
+            uv_bin,
+            enriched_path,
+            &sep_py,
+            extra_args,
+            &[sep_pkg, "scipy>=1.16", "audioread"],
+        );
+    } else if need_mms {
+        emit_progress(
+            "packages",
+            60,
+            "Installing PyTorch Audio & universal phonetic libraries (torchaudio, uroman, pykakasi)...",
+        );
+        return run_uv_pip_install(
+            uv_bin,
+            enriched_path,
+            venv_py,
+            extra_args,
+            &["torchaudio", "uroman", "pykakasi", "numpy"],
+        );
+    } else if need_sep {
+        emit_progress(
+            "packages",
+            65,
+            "Installing AI Stem Separator (audio-separator for BS-Roformer)...",
+        );
+        if run_uv_pip_install(
+            uv_bin,
+            enriched_path,
+            venv_py,
+            extra_args,
+            &[sep_pkg, "scipy>=1.16", "audioread"],
+        ) {
+            return true;
+        }
+        if !create_uv_venv(uv_bin, enriched_path, python_spec, &sep_venv_dir) {
+            return false;
+        }
+        return run_uv_pip_install(
+            uv_bin,
+            enriched_path,
+            &sep_py,
+            extra_args,
+            &[sep_pkg, "scipy>=1.16", "audioread"],
+        );
+    }
+
+    true
 }
 
 #[tauri::command]
@@ -2750,51 +3205,58 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
         fs::create_dir_all(&bin_dir)
             .map_err(|e| format!("Failed to create runtime directory: {}", e))?;
 
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{}",
-            bin_dir.display(),
-            existing_path
-        );
+        let enriched_path = build_enriched_path(&[bin_dir.clone()]);
 
-        // Step 1: Ensure FFmpeg is available
+        // Step 1: Ensure FFmpeg (with libass) is available
         emit_progress("ffmpeg", 10, "Checking FFmpeg video engine...");
-        if search_binary(&["ffmpeg"]).is_none() {
-            emit_progress("ffmpeg", 18, "Downloading FFmpeg for macOS...");
-            if let Some((_, brew_bin)) = search_binary(&["brew"]) {
-                let _ = Command::new(brew_bin)
-                    .env("PATH", &enriched_path)
-                    .args(["install", "ffmpeg"])
-                    .status();
+        let ffmpeg_ready = search_binary(&["ffmpeg"])
+            .map(|(_, p)| check_ffmpeg_libass(&p))
+            .unwrap_or(false);
+        if !ffmpeg_ready {
+            #[cfg(target_os = "windows")]
+            {
+                install_ffmpeg_windows(&bin_dir, &emit_progress);
             }
-            if search_binary(&["ffmpeg"]).is_none() {
-                let zip_path = bin_dir.join("ffmpeg.zip");
-                let target_ffmpeg = bin_dir.join("ffmpeg");
-                let dl = Command::new("curl")
-                    .args([
-                        "-L",
-                        "-sS",
-                        "--fail",
-                        "https://evermeet.cx/ffmpeg/getrelease/zip",
-                        "-o",
-                    ])
-                    .arg(&zip_path)
-                    .status();
-                if dl.map(|s| s.success()).unwrap_or(false) && zip_path.is_file() {
-                    let _ = Command::new("unzip")
-                        .args(["-o", "-q"])
-                        .arg(&zip_path)
-                        .arg("-d")
-                        .arg(&bin_dir)
+            #[cfg(not(target_os = "windows"))]
+            {
+                emit_progress("ffmpeg", 18, "Downloading FFmpeg for macOS...");
+                if let Some((_, brew_bin)) = search_binary(&["brew"]) {
+                    let _ = silent_command(brew_bin)
+                        .env("PATH", &enriched_path)
+                        .args(["install", "ffmpeg"])
                         .status();
-                    let _ = fs::remove_file(&zip_path);
-                    let _ = Command::new("chmod").arg("+x").arg(&target_ffmpeg).status();
+                }
+                if !search_binary(&["ffmpeg"])
+                    .map(|(_, p)| check_ffmpeg_libass(&p))
+                    .unwrap_or(false)
+                {
+                    let zip_path = bin_dir.join("ffmpeg.zip");
+                    let target_ffmpeg = bin_dir.join("ffmpeg");
+                    let dl = silent_command("curl")
+                        .args([
+                            "-L",
+                            "-sS",
+                            "--fail",
+                            "https://evermeet.cx/ffmpeg/getrelease/zip",
+                            "-o",
+                        ])
+                        .arg(&zip_path)
+                        .status();
+                    if dl.map(|s| s.success()).unwrap_or(false) && zip_path.is_file() {
+                        let _ = silent_command("unzip")
+                            .args(["-o", "-q"])
+                            .arg(&zip_path)
+                            .arg("-d")
+                            .arg(&bin_dir)
+                            .status();
+                        let _ = fs::remove_file(&zip_path);
+                        let _ = silent_command("chmod").arg("+x").arg(&target_ffmpeg).status();
+                    }
                 }
             }
         }
 
         // Step 2: Ensure uv + Python 3.12 venv + torchaudio, uroman, pykakasi & audio-separator
-        // (Python 3.12 ensures SciPy >= 1.16 wheels compatible with macOS 27+ strict dyld validation)
         emit_progress("python", 30, "Checking AI alignment & stem separation runtimes...");
         let need_mms = find_mms_python().is_none();
         let need_sep = find_separator_python().is_none();
@@ -2803,24 +3265,31 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                 existing_uv
             } else {
                 emit_progress("python", 38, "Installing lightweight Python package manager (uv)...");
-                let install_cmd = format!(
-                    "curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR='{}' sh",
-                    bin_dir.display()
-                );
-                let _ = Command::new("sh").args(["-c", &install_cmd]).status();
-                bin_dir.join("uv")
+                #[cfg(target_os = "windows")]
+                {
+                    install_uv_windows(&bin_dir)
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let install_cmd = format!(
+                        "curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR='{}' sh",
+                        bin_dir.display()
+                    );
+                    let _ = silent_command("sh").args(["-c", &install_cmd]).status();
+                    bin_dir.join("uv")
+                }
             };
 
             if !uv_bin.is_file() {
                 return Err("Could not install uv package manager. Please check your internet connection.".to_string());
             }
 
-            let venv_py = venv_dir.join("bin/python");
+            let venv_py = venv_python_path(&venv_dir);
             let venv_needs_recreate = if !venv_py.is_file() {
                 true
             } else {
-                // Recreate legacy Python < 3.11 venvs so SciPy >= 1.16 can install cleanly on macOS 27+
-                !Command::new(&venv_py)
+                // Recreate legacy Python < 3.11 venvs so SciPy >= 1.16 wheels install cleanly
+                !silent_command(&venv_py)
                     .args(["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"])
                     .status()
                     .map(|s| s.success())
@@ -2829,153 +3298,117 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
 
             if venv_needs_recreate {
                 emit_progress("python", 46, "Creating isolated Python 3.12 environment...");
-                let venv_status = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args(["venv", "--clear", "--python", "3.12"])
-                    .arg(&venv_dir)
-                    .status()
-                    .map_err(|e| format!("Failed to create Python venv: {}", e))?;
-
-                if !venv_status.success() {
+                if !create_uv_venv(&uv_bin, &enriched_path, "3.12", &venv_dir) {
                     return Err("Failed to initialize Python 3.12 virtual environment.".to_string());
                 }
             }
 
-            if need_mms && need_sep {
-                emit_progress(
-                    "packages",
-                    58,
-                    "Installing PyTorch Audio, phonetic aligner & BS-Roformer stem separator...",
+            // Windows ARM64: try native win_arm64 binary wheels first; if any transitive audio-separator
+            // wheel is unavailable on win_arm64, automatically fall back to x64 Python (Prism emulation).
+            #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+            let installed_ok = {
+                let mut ok = install_ai_packages_into_venvs(
+                    &uv_bin,
+                    &enriched_path,
+                    &runtime_dir,
+                    &venv_py,
+                    "3.12",
+                    need_mms,
+                    need_sep,
+                    &[
+                        "--only-binary",
+                        ":all:",
+                        "--extra-index-url",
+                        "https://download.pytorch.org/whl/cpu",
+                    ],
+                    "audio-separator[cpu]",
+                    &emit_progress,
                 );
-                let unified = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args([
-                        "pip",
-                        "install",
-                        "--python",
-                        &venv_py.to_string_lossy(),
-                        "audio-separator[cpu]",
-                        "scipy>=1.16",
-                        "audioread",
-                        "torchfcpe",
-                        "torchaudio",
-                        "uroman",
-                        "pykakasi",
-                        "numpy",
-                    ])
-                    .status();
-
-                if !unified.map(|s| s.success()).unwrap_or(false) {
-                    // Fallback: install MMS_FA in main venv and audio-separator in dedicated separator-venv
-                    let mms_ok = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args([
-                            "pip",
-                            "install",
-                            "--python",
-                            &venv_py.to_string_lossy(),
-                            "torchaudio",
-                            "uroman",
-                            "pykakasi",
-                            "numpy",
-                        ])
-                        .status()
-                        .map_err(|e| format!("Failed to install alignment packages: {}", e))?;
-                    if !mms_ok.success() {
-                        return Err("Failed to install torchaudio and phonetic alignment packages.".to_string());
-                    }
-
-                    let sep_venv_dir = runtime_dir.join("separator-venv");
-                    let sep_py = sep_venv_dir.join("bin/python");
-                    let _ = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args(["venv", "--clear", "--python", "3.12"])
-                        .arg(&sep_venv_dir)
-                        .status();
-                    let sep_ok = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args([
-                            "pip",
-                            "install",
-                            "--python",
-                            &sep_py.to_string_lossy(),
+                if !ok {
+                    emit_progress(
+                        "python",
+                        52,
+                        "Switching AI runtime to Windows x64 Python (Prism compatibility mode)...",
+                    );
+                    let x64_spec = "cpython-3.12-windows-x86_64";
+                    if create_uv_venv(&uv_bin, &enriched_path, x64_spec, &venv_dir) {
+                        ok = install_ai_packages_into_venvs(
+                            &uv_bin,
+                            &enriched_path,
+                            &runtime_dir,
+                            &venv_py,
+                            x64_spec,
+                            need_mms,
+                            need_sep,
+                            &[],
                             "audio-separator[cpu]",
-                            "scipy>=1.16",
-                            "audioread",
-                        ])
-                        .status()
-                        .map_err(|e| format!("Failed to install AI stem separator: {}", e))?;
-                    if !sep_ok.success() {
-                        return Err("Failed to install audio-separator package.".to_string());
+                            &emit_progress,
+                        );
                     }
                 }
-            } else if need_mms {
-                emit_progress(
-                    "packages",
-                    60,
-                    "Installing PyTorch Audio & universal phonetic libraries (torchaudio, uroman, pykakasi)...",
-                );
-                let pip_status = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args([
-                        "pip",
-                        "install",
-                        "--python",
-                        &venv_py.to_string_lossy(),
-                        "torchaudio",
-                        "uroman",
-                        "pykakasi",
-                        "numpy",
-                    ])
-                    .status()
-                    .map_err(|e| format!("Failed to install AI packages: {}", e))?;
+                ok
+            };
 
-                if !pip_status.success() {
-                    return Err("Failed to install torchaudio and phonetic alignment packages.".to_string());
+            // Windows x64: auto-detect NVIDIA CUDA GPU when available, with seamless CPU fallback
+            #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
+            let installed_ok = {
+                let mut ok = false;
+                if has_nvidia_gpu() {
+                    emit_progress(
+                        "packages",
+                        54,
+                        "NVIDIA GPU detected — installing CUDA-accelerated AI runtimes...",
+                    );
+                    ok = install_ai_packages_into_venvs(
+                        &uv_bin,
+                        &enriched_path,
+                        &runtime_dir,
+                        &venv_py,
+                        "3.12",
+                        need_mms,
+                        need_sep,
+                        &["--extra-index-url", "https://download.pytorch.org/whl/cu124"],
+                        "audio-separator[gpu]",
+                        &emit_progress,
+                    );
                 }
-            } else if need_sep {
-                emit_progress(
-                    "packages",
-                    65,
-                    "Installing AI Stem Separator (audio-separator for BS-Roformer)...",
-                );
-                let sep_ok = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args([
-                        "pip",
-                        "install",
-                        "--python",
-                        &venv_py.to_string_lossy(),
+                if !ok {
+                    ok = install_ai_packages_into_venvs(
+                        &uv_bin,
+                        &enriched_path,
+                        &runtime_dir,
+                        &venv_py,
+                        "3.12",
+                        need_mms,
+                        need_sep,
+                        &[],
                         "audio-separator[cpu]",
-                        "scipy>=1.16",
-                        "audioread",
-                    ])
-                    .status();
-                if !sep_ok.map(|s| s.success()).unwrap_or(false) {
-                    let sep_venv_dir = runtime_dir.join("separator-venv");
-                    let sep_py = sep_venv_dir.join("bin/python");
-                    let _ = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args(["venv", "--clear", "--python", "3.12"])
-                        .arg(&sep_venv_dir)
-                        .status();
-                    let fallback_ok = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args([
-                            "pip",
-                            "install",
-                            "--python",
-                            &sep_py.to_string_lossy(),
-                            "audio-separator[cpu]",
-                            "scipy>=1.16",
-                            "audioread",
-                        ])
-                        .status()
-                        .map_err(|e| format!("Failed to install AI stem separator: {}", e))?;
-                    if !fallback_ok.success() {
-                        return Err("Failed to install audio-separator package.".to_string());
-                    }
+                        &emit_progress,
+                    );
                 }
+                ok
+            };
+
+            // macOS & other platforms
+            #[cfg(not(target_os = "windows"))]
+            let installed_ok = install_ai_packages_into_venvs(
+                &uv_bin,
+                &enriched_path,
+                &runtime_dir,
+                &venv_py,
+                "3.12",
+                need_mms,
+                need_sep,
+                &[],
+                "audio-separator[cpu]",
+                &emit_progress,
+            );
+
+            if !installed_ok {
+                return Err(
+                    "Failed to install Python AI packages (torchaudio / audio-separator). Check your internet connection and retry."
+                        .to_string(),
+                );
             }
         }
 
@@ -2986,7 +3419,7 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                 85,
                 "Downloading & verifying Meta MMS_FA phonetic alignment model (one-time setup)...",
             );
-            let _ = Command::new(&py_bin)
+            let _ = silent_command(&py_bin)
                 .env("PATH", &enriched_path)
                 .args([
                     "-c",
@@ -3005,6 +3438,7 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             check_system_capabilities,

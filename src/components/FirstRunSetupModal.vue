@@ -139,7 +139,7 @@ async function startAutoInstall() {
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
             <div>
               <div class="font-bold text-slate-900">3. AI Stem Separator (BS-Roformer)</div>
-              <div class="text-xs text-slate-500">Built-in vocal, instrumental &amp; backing vocal extraction on Apple GPU</div>
+              <div class="text-xs text-slate-500">Built-in vocal, instrumental &amp; backing vocal extraction on local GPU / CPU</div>
             </div>
             <span
               class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"

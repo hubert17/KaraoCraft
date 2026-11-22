@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useProjectStore, type MelodyGuideStyle } from '../stores/projectStore';
+import { fileManagerRevealLabel } from '../utils/platform';
 import KaraokeRenderer from './KaraokeRenderer.vue';
 import {
   Play,
@@ -942,7 +943,7 @@ function onBgImageSelect(e: Event) {
               class="inline-flex items-center gap-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-400 font-semibold text-sm px-3.5 py-2 rounded-lg transition-colors"
             >
               <FolderOpen class="w-4 h-4" />
-              <span>Show in Finder</span>
+              <span>{{ fileManagerRevealLabel }}</span>
             </button>
           </div>
 
