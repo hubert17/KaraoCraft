@@ -2,14 +2,15 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useProjectStore } from '../stores/projectStore';
 import {
-  buildKaraokePresentationTimeline,
+  buildMultiTrackPresentationTimeline,
   computeBackgroundImageOpacity,
   computeFadeOpacity,
   computeOutroWatermarkOpacity,
+  computeScheduledLineTopPercent,
   OUTRO_WATERMARK_TEXT,
   type ScheduledKaraokeLine,
 } from '../services/subtitleExporter';
-import type { WordSegment } from '../services/alignmentEngine';
+import type { AlignedLyricLine, WordSegment } from '../services/alignmentEngine';
 
 const props = withDefaults(
   defineProps<{
@@ -63,10 +64,11 @@ onUnmounted(() => {
 });
 
 const timeline = computed(() =>
-  buildKaraokePresentationTimeline({
-    lines: project.shiftedLines,
+  buildMultiTrackPresentationTimeline({
+    tracks: project.shiftedTracks,
     durationSec: project.duration,
     linesPerFrame: project.options.linesPerFrame,
+    multiTrackLayout: project.options.multiTrackLayout ?? 'sections',
     title: project.title,
     artist: project.artist,
   })
@@ -163,30 +165,107 @@ interface RenderedStageLine extends ScheduledKaraokeLine {
   topPercent: number;
 }
 
+function makePreviewSampleLine(id: string, text: string, slotIdx: number): AlignedLyricLine {
+  const parts = text.split(' ');
+  return {
+    id,
+    text,
+    startSec: slotIdx * 2,
+    endSec: slotIdx * 2 + 1.8,
+    stanzaBreakBefore: false,
+    frameIndex: 0,
+    words: parts.map((w, wIdx) => ({
+      id: `${id}-w-${wIdx}`,
+      text: w,
+      startSec: slotIdx * 2 + wIdx * 0.4,
+      endSec: slotIdx * 2 + (wIdx + 1) * 0.4,
+      spaceAfter: wIdx < parts.length - 1,
+    })),
+  };
+}
+
 const displayedStageLines = computed<RenderedStageLine[]>(() => {
   if (props.editableBox && !project.isPlaying) {
-    const preview = optionsPreviewLines.value;
-    const totalSlots = Math.max(project.options.linesPerFrame, preview.length);
-    return preview.map((line, idx) => ({
-      id: `preview-${line.id}`,
-      line,
-      slotIndex: idx,
-      actualCount: preview.length,
-      totalSlots,
-      displayStartSec: line.startSec,
-      displayEndSec: line.endSec,
-      fadeInSec: 0,
-      fadeOutSec: 0,
-      opacity: 1,
-      topPercent: ((idx + 0.5) / totalSlots) * 100,
-    }));
+    if (project.tracks.length <= 1) {
+      const preview = optionsPreviewLines.value;
+      const totalSlots = Math.max(project.options.linesPerFrame, preview.length);
+      return preview.map((line, idx) => ({
+        id: `preview-${line.id}`,
+        line,
+        slotIndex: idx,
+        actualCount: preview.length,
+        totalSlots,
+        displayStartSec: line.startSec,
+        displayEndSec: line.endSec,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        opacity: 1,
+        topPercent: ((idx + 0.5) / totalSlots) * 100,
+        trackIndex: 0,
+        activeColor: project.tracks[0]?.style.activeColor ?? project.options.activeColor,
+        fontScale: project.tracks[0]?.style.fontScale ?? 1,
+        highlightMode: project.tracks[0]?.style.highlightMode ?? 'sweep',
+      }));
+    }
+
+    const totalSlots = Math.min(2, Math.max(1, project.options.linesPerFrame));
+    const trackCount = project.tracks.length;
+    const layoutMode = project.options.multiTrackLayout ?? 'sections';
+    const subRowScales = project.tracks.map((t) => t.style.fontScale);
+    const out: RenderedStageLine[] = [];
+    const sampleFallbackByTrack = [
+      ['Primary lyrics line 1', 'Primary lyrics line 2'],
+      ['Secondary lyrics line 1', 'Secondary lyrics line 2'],
+      ['Third lyrics line 1', 'Third lyrics line 2'],
+    ];
+
+    for (let slotIdx = 0; slotIdx < totalSlots; slotIdx++) {
+      project.tracks.forEach((tr, tIdx) => {
+        const nonEmpty = tr.lines.filter((l) => l.text.trim() && l.words.length > 0);
+        const line =
+          nonEmpty[slotIdx] ??
+          makePreviewSampleLine(
+            `sample-t${tIdx}-${slotIdx}`,
+            sampleFallbackByTrack[tIdx]?.[slotIdx] ?? `${tr.name} line ${slotIdx + 1}`,
+            slotIdx
+          );
+        const item: RenderedStageLine = {
+          id: `preview-t${tIdx}-${slotIdx}-${line.id}`,
+          line,
+          slotIndex: slotIdx,
+          actualCount: totalSlots,
+          totalSlots,
+          displayStartSec: line.startSec,
+          displayEndSec: line.endSec,
+          fadeInSec: 0,
+          fadeOutSec: 0,
+          opacity: 1,
+          topPercent: 50,
+          trackId: tr.id,
+          trackIndex: tIdx,
+          layoutMode,
+          sectionIndex: tIdx,
+          sectionCount: trackCount,
+          sectionScales: subRowScales,
+          subRowIndex: tIdx,
+          subRowCount: trackCount,
+          subRowScales,
+          activeColor: tr.style.activeColor,
+          fontScale: tr.style.fontScale,
+          highlightMode: tr.style.highlightMode,
+        };
+        item.topPercent = computeScheduledLineTopPercent(item);
+        out.push(item);
+      });
+    }
+    return out;
   }
 
   const t = project.currentTime;
   const active: RenderedStageLine[] = [];
   for (const item of timeline.value.scheduledLines) {
     if (t >= item.displayStartSec && t <= item.displayEndSec) {
-      const topPercent = item.isBreak ? 50 : ((item.slotIndex + 0.5) / item.totalSlots) * 100;
+      const topPercent = computeScheduledLineTopPercent(item);
       const opacity = computeFadeOpacity(
         t,
         item.displayStartSec,
@@ -210,16 +289,15 @@ const scaledFontSizePx = computed(() => {
   return Math.max(11, project.options.textSize * 2.12 * scale);
 });
 
-// Crisp solid stroke for live lyrics (no heavy glow blur -> faster compositing & matches ASS export)
-const textStrokeStyle = computed(() => {
+function getLineStrokeStyle(fontScale = 1) {
   if (!project.options.outline) return {};
-  const strokePx = Math.max(1.2, scaledFontSizePx.value * 0.12);
+  const strokePx = Math.max(1.0, scaledFontSizePx.value * fontScale * 0.12);
   const c = project.options.outlineColor;
   return {
     WebkitTextStroke: `${strokePx.toFixed(1)}px ${c}`,
     paintOrder: 'stroke fill',
   };
-});
+}
 
 // Soft luminous glow reserved for Intro & Outro Title / Artist / Branding cards
 const titleGlowStyle = computed(() => {
@@ -237,17 +315,30 @@ const titleGlowStyle = computed(() => {
   };
 });
 
-function getWordFillPercent(word: WordSegment, lineIdx: number, wordIdx: number): number {
-  // In static Options preview, show first line partially swept so user sees both Sung & Unsung colors!
+function getWordFillPercent(
+  item: RenderedStageLine,
+  word: WordSegment,
+  wordIdx: number
+): number {
+  const mode = item.isBreak ? 'sweep' : (item.highlightMode ?? 'sweep');
+  if (mode === 'static') return 0;
+
+  // In static Options preview, show Slot 0 partially swept simultaneously across all tracks!
   if (props.editableBox && !project.isPlaying) {
-    if (lineIdx === 0) {
+    if (item.slotIndex === 0) {
+      if (mode === 'line') return 100;
       if (wordIdx === 0) return 100;
       if (wordIdx === 1) return 55;
+      if (item.line.words.length === 1) return 55;
     }
     return 0;
   }
 
   const t = project.currentTime;
+  if (mode === 'line') {
+    return t >= item.line.startSec && t <= item.displayEndSec ? 100 : 0;
+  }
+
   if (t <= word.startSec) return 0;
   if (t >= word.endSec) return 100;
   const dur = Math.max(0.01, word.endSec - word.startSec);
@@ -456,28 +547,33 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
             : undefined
         "
       >
-        <!-- Rendered Scheduled Lines (with Rolling Slot Lookahead, --- Break ---, and Fade In/Out) -->
+        <!-- Rendered Scheduled Lines (with Rolling Slot Lookahead, --- Break ---, and Multi-Track Bundles) -->
         <div
-          v-for="(item, lIdx) in displayedStageLines"
+          v-for="item in displayedStageLines"
           :key="item.id"
           class="absolute left-0 right-0 -translate-y-1/2 text-center whitespace-normal leading-tight px-2 pointer-events-none"
           :style="{
             top: `${item.topPercent}%`,
             opacity: item.opacity,
-            fontSize: `${scaledFontSizePx}px`,
+            fontSize: `${scaledFontSizePx * (item.fontScale ?? 1)}px`,
             fontWeight: project.options.bold ? 700 : 400,
           }"
         >
           <span
             v-for="(word, wIdx) in item.line.words"
             :key="word.id"
-            class="relative inline-block mx-[0.14em]"
+            class="relative inline-block"
+            :class="
+              wIdx < item.line.words.length - 1 && word.spaceAfter !== false
+                ? 'mr-[0.28em]'
+                : ''
+            "
           >
             <!-- Base Unsung Layer -->
             <span
               :style="{
                 color: project.options.unsungColor,
-                ...textStrokeStyle,
+                ...getLineStrokeStyle(item.fontScale ?? 1),
               }"
             >
               {{ word.text }}
@@ -487,9 +583,11 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
             <span
               class="absolute left-0 top-0 overflow-hidden whitespace-nowrap pointer-events-none"
               :style="{
-                width: `${getWordFillPercent(word, lIdx, wIdx)}%`,
-                color: project.options.activeColor,
-                ...textStrokeStyle,
+                width: `${getWordFillPercent(item, word, wIdx)}%`,
+                color: item.isBreak
+                  ? project.options.activeColor
+                  : (item.activeColor ?? project.options.activeColor),
+                ...getLineStrokeStyle(item.fontScale ?? 1),
               }"
             >
               {{ word.text }}

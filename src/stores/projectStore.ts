@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { audioEngine, base64ToFile, fileToBase64, type AudioMixMode } from '../services/audioEngine';
@@ -7,10 +7,14 @@ import type { AudioSourceClassification } from '../services/audioClassifier';
 import {
   alignLyricsWithWaveform,
   alignLyricsWithWhisperWords,
+  alignPairedTrackToPrimary,
   assignFramesToLines,
   parseRawLyrics,
+  rescaleLineWordsToWindow,
   resyncWordsWithinLines,
   type AlignedLyricLine,
+  type TrackTimingMode,
+  type TrackVisualStyle,
   type WhisperWordInput,
 } from '../services/alignmentEngine';
 import {
@@ -21,7 +25,34 @@ import {
   parseAndValidateProjectJson,
   triggerBrowserDownload,
   type KaraokeVisualOptions,
+  type PresentationTrackInput,
+  type SerializedLyricsTrack,
 } from '../services/subtitleExporter';
+
+export interface LyricsTrack {
+  id: string;
+  name: string;
+  isPrimary: boolean;
+  timingMode: TrackTimingMode;
+  rawLyrics: string;
+  syncedLyricsSnapshot: string;
+  vocalSyncedKey: string;
+  lines: AlignedLyricLine[];
+  vocalFile: File | null;
+  vocalFileName: string;
+  vocalFilePath: string;
+  waveformPeaks: Float32Array | null;
+  peaksPerSecond: number;
+  rmsEnvelope: Float32Array | null;
+  rmsHz: number;
+  vocalDuration: number;
+  detectedAudioType: AudioSourceClassification | null;
+  needsStemSeparation: boolean;
+  isSeparatingStems: boolean;
+  audioError: string | null;
+  isDecodingAudio: boolean;
+  style: TrackVisualStyle;
+}
 
 export type AppScreen = 'setup' | 'editor';
 export type EditorTab = 'basics' | 'options' | 'line-timings' | 'word-timings' | 'video';
@@ -108,17 +139,105 @@ export const useProjectStore = defineStore('project', () => {
     separatorAvailable: false,
   });
 
-  // Audio Files & Decoded Waveform
-  const vocalFile = ref<File | null>(null);
-  const vocalFileName = ref('');
-  const vocalFilePath = ref('');
-  const isDecodingAudio = ref(false);
-  const audioError = ref<string | null>(null);
+  const DEFAULT_TRACK_STYLES: TrackVisualStyle[] = [
+    { activeColor: '#3dbeff', fontScale: 1.0, highlightMode: 'sweep' },
+    { activeColor: '#facc15', fontScale: 0.8, highlightMode: 'sweep' },
+    { activeColor: '#34d399', fontScale: 0.8, highlightMode: 'sweep' },
+  ];
+
+  function createDefaultTrack(index: number): LyricsTrack {
+    const style = DEFAULT_TRACK_STYLES[index] ?? DEFAULT_TRACK_STYLES[1];
+    return {
+      id: `track-${index}`,
+      name: index === 0 ? 'Lyrics' : `Lyrics ${index + 1}`,
+      isPrimary: index === 0,
+      timingMode: 'paired',
+      rawLyrics: '',
+      syncedLyricsSnapshot: '',
+      vocalSyncedKey: '',
+      lines: [],
+      vocalFile: null,
+      vocalFileName: '',
+      vocalFilePath: '',
+      waveformPeaks: null,
+      peaksPerSecond: 120,
+      rmsEnvelope: null,
+      rmsHz: 50,
+      vocalDuration: 0,
+      detectedAudioType: null,
+      needsStemSeparation: false,
+      isSeparatingStems: false,
+      audioError: null,
+      isDecodingAudio: false,
+      style: { ...style },
+    };
+  }
+
+  function getTrackVocalKey(tr: LyricsTrack): string {
+    if (!tr.vocalFile && !tr.vocalFileName) return '';
+    return `${tr.vocalFilePath || tr.vocalFileName}:${tr.vocalFile?.size ?? 0}`;
+  }
+
+  // Multi-Lyrics Tracks (1 to 3 tabs) & UI View State
+  const tracks = ref<LyricsTrack[]>([createDefaultTrack(0)]);
+  const activeLyricsTabIndex = ref(0);
+  const lyricsViewMode = ref<'full' | 'split'>('full');
+  const syncSplitScroll = ref(true);
+  const activeTimingTrackIndex = ref(0);
+  const monitorAllVocalsInTimings = ref(false);
+
+  const primaryTrackIndex = computed(() => {
+    const idx = tracks.value.findIndex((t) => t.isPrimary);
+    return idx >= 0 ? idx : 0;
+  });
+  const primaryTrack = computed(() => tracks.value[primaryTrackIndex.value] ?? tracks.value[0]);
+
+  // Backward-compatible Primary Track reactive aliases (stable across tab reordering!)
+  const vocalFile = computed({
+    get: () => primaryTrack.value.vocalFile,
+    set: (v) => {
+      primaryTrack.value.vocalFile = v;
+    },
+  });
+  const vocalFileName = computed({
+    get: () => primaryTrack.value.vocalFileName,
+    set: (v) => {
+      primaryTrack.value.vocalFileName = v;
+    },
+  });
+  const vocalFilePath = computed({
+    get: () => primaryTrack.value.vocalFilePath,
+    set: (v) => {
+      primaryTrack.value.vocalFilePath = v;
+    },
+  });
+  const isDecodingAudio = computed({
+    get: () => primaryTrack.value.isDecodingAudio,
+    set: (v) => {
+      primaryTrack.value.isDecodingAudio = v;
+    },
+  });
+  const audioError = computed({
+    get: () => primaryTrack.value.audioError,
+    set: (v) => {
+      primaryTrack.value.audioError = v;
+    },
+  });
 
   // Auto-Detection & Built-In AI Stem Separation State
-  const detectedAudioType = ref<AudioSourceClassification | null>(null);
+  const detectedAudioType = computed({
+    get: () => primaryTrack.value.detectedAudioType,
+    set: (v) => {
+      primaryTrack.value.detectedAudioType = v;
+    },
+  });
   const detectionConfidence = ref(0);
-  const needsStemSeparation = ref(false);
+  const needsStemSeparation = computed({
+    get: () => primaryTrack.value.needsStemSeparation,
+    set: (v) => {
+      primaryTrack.value.needsStemSeparation = v;
+    },
+  });
   const separationQuality = ref<SeparationQuality>('fast');
   const isSeparatingStems = ref(false);
   const separationError = ref<string | null>(null);
@@ -211,10 +330,30 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   const duration = ref(0);
-  const waveformPeaks = ref<Float32Array | null>(null);
-  const peaksPerSecond = ref(120);
-  const rmsEnvelope = ref<Float32Array | null>(null);
-  const rmsHz = ref(50);
+  const waveformPeaks = computed({
+    get: () => primaryTrack.value.waveformPeaks,
+    set: (v) => {
+      primaryTrack.value.waveformPeaks = v;
+    },
+  });
+  const peaksPerSecond = computed({
+    get: () => primaryTrack.value.peaksPerSecond,
+    set: (v) => {
+      primaryTrack.value.peaksPerSecond = v;
+    },
+  });
+  const rmsEnvelope = computed({
+    get: () => primaryTrack.value.rmsEnvelope,
+    set: (v) => {
+      primaryTrack.value.rmsEnvelope = v;
+    },
+  });
+  const rmsHz = computed({
+    get: () => primaryTrack.value.rmsHz,
+    set: (v) => {
+      primaryTrack.value.rmsHz = v;
+    },
+  });
 
   // Transport State
   const currentTime = ref(0);
@@ -225,13 +364,38 @@ export const useProjectStore = defineStore('project', () => {
   // Song Metadata & Lyrics
   const title = ref('');
   const artist = ref('');
-  const rawLyrics = ref('');
-  const syncedLyricsSnapshot = ref('');
+  const rawLyrics = computed({
+    get: () => primaryTrack.value.rawLyrics,
+    set: (v) => {
+      primaryTrack.value.rawLyrics = v;
+    },
+  });
+  const syncedLyricsSnapshot = computed({
+    get: () => primaryTrack.value.syncedLyricsSnapshot,
+    set: (v) => {
+      primaryTrack.value.syncedLyricsSnapshot = v;
+    },
+  });
 
   // Alignment & Timing State
-  const lines = ref<AlignedLyricLine[]>([]);
+  const lines = computed({
+    get: () => primaryTrack.value.lines,
+    set: (v) => {
+      primaryTrack.value.lines = v;
+    },
+  });
   const lyricsOffsetSec = ref<number>(0);
   const shiftedLines = computed(() => applyLyricsOffset(lines.value, lyricsOffsetSec.value));
+  const shiftedTracks = computed<PresentationTrackInput[]>(() =>
+    tracks.value.map((t) => ({
+      id: t.id,
+      name: t.name,
+      isPrimary: t.isPrimary,
+      timingMode: t.timingMode,
+      lines: applyLyricsOffset(t.lines, lyricsOffsetSec.value),
+      style: { ...t.style },
+    }))
+  );
   const selectedLineIndex = ref(0);
   const selectedWordId = ref<string | null>(null);
   const isAligning = ref(false);
@@ -260,17 +424,30 @@ export const useProjectStore = defineStore('project', () => {
     hCenter: true,
     vCenter: true,
     linesPerFrame: 4,
+    multiTrackLayout: 'sections',
     boxLeft: 0.07,
     boxTop: 0.21,
     boxWidth: 0.86,
     boxHeight: 0.58,
   });
 
+  // Sync Primary Track activeColor <-> options.activeColor
+  watch(
+    () => options.value.activeColor,
+    (color) => {
+      if (primaryTrack.value) {
+        primaryTrack.value.style.activeColor = color;
+      }
+    }
+  );
+
   // Bind audioEngine time listener once
   audioEngine.subscribe((t, playing) => {
     currentTime.value = t;
     isPlaying.value = playing;
   });
+
+  const maxLinesPerFrame = computed(() => (tracks.value.length > 1 ? 2 : 8));
 
   const canSubmit = computed(() => {
     return Boolean(vocalFile.value && !isDecodingAudio.value && rawLyrics.value.trim().length > 0);
@@ -280,8 +457,27 @@ export const useProjectStore = defineStore('project', () => {
     return isSeparatingStems.value || isAligning.value;
   });
 
+  const anyTrackNeedsStemSeparation = computed(() =>
+    tracks.value.some((t) => t.needsStemSeparation && Boolean(t.vocalFile))
+  );
+
   const lyricsModifiedSinceSync = computed(() => {
-    return syncedLyricsSnapshot.value !== '' && rawLyrics.value.trim() !== syncedLyricsSnapshot.value.trim();
+    const primarySynced = primaryTrack.value.lines.length > 0;
+    return tracks.value.some((t) => {
+      if (t.needsStemSeparation && t.vocalFile) return true;
+      const curVocalKey = getTrackVocalKey(t);
+      if (t.vocalSyncedKey !== '' && curVocalKey !== t.vocalSyncedKey) return true;
+      if (!t.isPrimary && t.vocalSyncedKey === '' && curVocalKey !== '' && primarySynced) {
+        return true;
+      }
+      if (t.isPrimary) {
+        return t.syncedLyricsSnapshot !== '' && t.rawLyrics.trim() !== t.syncedLyricsSnapshot.trim();
+      }
+      if (t.syncedLyricsSnapshot !== '') {
+        return t.rawLyrics.trim() !== t.syncedLyricsSnapshot.trim();
+      }
+      return primarySynced && t.rawLyrics.trim().length > 0;
+    });
   });
 
   const totalWordsCount = computed(() => {
@@ -295,14 +491,22 @@ export const useProjectStore = defineStore('project', () => {
 
   const activeLineIndexAtPlayhead = computed(() => {
     const t = currentTime.value;
-    for (let i = 0; i < lines.value.length; i++) {
-      const l = lines.value[i];
+    const targetLines = tracks.value[activeTimingTrackIndex.value]?.lines ?? lines.value;
+    for (let i = 0; i < targetLines.length; i++) {
+      const l = targetLines[i];
       if (t >= l.startSec && t <= l.endSec) {
         return i;
       }
     }
     return -1;
   });
+
+  function recomputeProjectDuration() {
+    let maxDur = tracks.value.reduce((acc, t) => Math.max(acc, t.vocalDuration || 0), 0);
+    if (maxDur > 0) {
+      duration.value = maxDur;
+    }
+  }
 
   async function detectSystemCapabilities(promptIfMissing = false) {
     isTauriEnv.value = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -372,7 +576,8 @@ export const useProjectStore = defineStore('project', () => {
 
     try {
       const decoded = await audioEngine.loadVocalFile(file);
-      duration.value = decoded.duration;
+      primaryTrack.value.vocalDuration = decoded.duration;
+      recomputeProjectDuration();
       waveformPeaks.value = decoded.peaks;
       peaksPerSecond.value = decoded.peaksPerSecond;
       rmsEnvelope.value = decoded.rmsEnvelope;
@@ -401,6 +606,210 @@ export const useProjectStore = defineStore('project', () => {
       needsStemSeparation.value = false;
     } finally {
       isDecodingAudio.value = false;
+    }
+  }
+
+  async function selectTrackVocalFile(
+    trackIndex: number,
+    file: File,
+    explicitPath?: string,
+    opts?: { skipClassify?: boolean }
+  ) {
+    const track = tracks.value[trackIndex];
+    if (!track) return;
+    if (track.isPrimary) {
+      await selectVocalFile(file, explicitPath, opts);
+      return;
+    }
+
+    track.audioError = null;
+    separationError.value = null;
+    track.isDecodingAudio = true;
+    track.vocalFile = file;
+    track.vocalFileName = file.name;
+
+    if (explicitPath) {
+      track.vocalFilePath = explicitPath;
+      rememberAudioPath(explicitPath);
+    } else if (isTauriEnv.value) {
+      try {
+        const resolved = await invoke<string | null>('resolve_local_audio_path', {
+          fileName: file.name,
+          fileSize: file.size,
+        });
+        track.vocalFilePath = resolved || '';
+        if (resolved) rememberAudioPath(resolved);
+      } catch {
+        track.vocalFilePath = '';
+      }
+    }
+
+    try {
+      const { buffer, decoded } = await audioEngine.decodeVocalTrack(file);
+      track.waveformPeaks = decoded.peaks;
+      track.peaksPerSecond = decoded.peaksPerSecond;
+      track.rmsEnvelope = decoded.rmsEnvelope;
+      track.rmsHz = decoded.rmsHz;
+      track.vocalDuration = decoded.duration;
+      if (opts?.skipClassify) {
+        track.detectedAudioType = 'isolated_vocal';
+        track.needsStemSeparation = false;
+      } else {
+        track.detectedAudioType = decoded.classification.classification;
+        track.needsStemSeparation = decoded.classification.classification === 'full_mix';
+      }
+      audioEngine.setExtraVocalBuffer(track.id, buffer);
+      recomputeProjectDuration();
+    } catch (err) {
+      track.audioError =
+        err instanceof Error
+          ? `Could not decode audio file: ${err.message}`
+          : 'Could not decode this audio format. Try MP3, WAV, M4A, or FLAC.';
+      track.vocalFile = null;
+      track.vocalFileName = '';
+      track.vocalFilePath = '';
+      track.waveformPeaks = null;
+      track.rmsEnvelope = null;
+      track.vocalDuration = 0;
+      track.detectedAudioType = null;
+      track.needsStemSeparation = false;
+      audioEngine.setExtraVocalBuffer(track.id, null);
+    } finally {
+      track.isDecodingAudio = false;
+    }
+  }
+
+  async function browseTrackVocalFile(trackIndex: number): Promise<boolean> {
+    const track = tracks.value[trackIndex];
+    if (!track) return false;
+    if (track.isPrimary) return browseVocalFile();
+    if (!isTauriEnv.value) return false;
+    try {
+      const payload = await invoke<LocalAudioFilePayload | null>('open_audio_dialog', {
+        prompt: `Select Vocal Stem for ${track.name}`,
+        initialDir: track.vocalFilePath || vocalFilePath.value || lastAudioDir.value || null,
+      });
+      if (!payload) return true;
+      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
+      await selectTrackVocalFile(trackIndex, fileObj, payload.filePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearTrackVocalFile(trackIndex: number) {
+    const track = tracks.value[trackIndex];
+    if (!track || track.isPrimary) return;
+    track.vocalFile = null;
+    track.vocalFileName = '';
+    track.vocalFilePath = '';
+    track.waveformPeaks = null;
+    track.rmsEnvelope = null;
+    track.vocalDuration = 0;
+    track.detectedAudioType = null;
+    track.needsStemSeparation = false;
+    track.audioError = null;
+    audioEngine.setExtraVocalBuffer(track.id, null);
+    recomputeProjectDuration();
+  }
+
+  function addLyricsTrack() {
+    if (tracks.value.length >= 3) return;
+    const idx = tracks.value.length;
+    const newTrack = createDefaultTrack(idx);
+    newTrack.id = `track-${Date.now()}-${idx}`;
+    newTrack.isPrimary = false;
+    tracks.value.push(newTrack);
+    activeLyricsTabIndex.value = idx;
+    if (options.value.linesPerFrame > 2) {
+      setLinesPerFrame(2);
+    }
+  }
+
+  function removeLyricsTrack(index: number) {
+    const target = tracks.value[index];
+    if (!target || target.isPrimary || tracks.value.length <= 1) return;
+    const [removed] = tracks.value.splice(index, 1);
+    if (removed) {
+      audioEngine.setExtraVocalBuffer(removed.id, null);
+    }
+    if (activeLyricsTabIndex.value >= tracks.value.length) {
+      activeLyricsTabIndex.value = tracks.value.length - 1;
+    }
+    if (activeTimingTrackIndex.value >= tracks.value.length) {
+      activeTimingTrackIndex.value = tracks.value.length - 1;
+    }
+    if (tracks.value.length <= 1) {
+      lyricsViewMode.value = 'full';
+    }
+    recomputeProjectDuration();
+  }
+
+  function reorderLyricsTracks(fromIndex: number, toIndex: number) {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= tracks.value.length ||
+      toIndex >= tracks.value.length
+    ) {
+      return;
+    }
+    const activeTabId = tracks.value[activeLyricsTabIndex.value]?.id;
+    const activeTimingId = tracks.value[activeTimingTrackIndex.value]?.id;
+
+    const next = [...tracks.value];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    tracks.value = next;
+
+    if (activeTabId) {
+      const nextIdx = tracks.value.findIndex((t) => t.id === activeTabId);
+      if (nextIdx >= 0) activeLyricsTabIndex.value = nextIdx;
+    }
+    if (activeTimingId) {
+      const nextTimingIdx = tracks.value.findIndex((t) => t.id === activeTimingId);
+      if (nextTimingIdx >= 0) activeTimingTrackIndex.value = nextTimingIdx;
+    }
+  }
+
+  function renameLyricsTrack(index: number, name: string) {
+    const track = tracks.value[index];
+    if (!track) return;
+    const trimmed = name.trim();
+    if (trimmed) {
+      track.name = trimmed.slice(0, 28);
+    }
+  }
+
+  function setTrackTimingMode(index: number, mode: TrackTimingMode) {
+    const track = tracks.value[index];
+    if (!track || track.isPrimary || track.timingMode === mode) return;
+    track.timingMode = mode;
+
+    // Apply helpful Duet vs Multilingual defaults if user hasn't customized color yet
+    if (
+      mode === 'independent' &&
+      (track.style.activeColor === '#facc15' || track.style.activeColor === '#34d399') &&
+      Math.abs(track.style.fontScale - 0.8) < 0.01
+    ) {
+      track.style.activeColor = '#f472b6';
+    } else if (
+      mode === 'paired' &&
+      track.style.activeColor === '#f472b6'
+    ) {
+      track.style.activeColor = '#facc15';
+      track.style.fontScale = 0.8;
+    }
+  }
+
+  function setTrackStyle(index: number, patch: Partial<TrackVisualStyle>) {
+    const track = tracks.value[index];
+    if (!track) return;
+    track.style = { ...track.style, ...patch };
+    if (track.isPrimary && patch.activeColor) {
+      options.value.activeColor = patch.activeColor;
     }
   }
 
@@ -744,7 +1153,9 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function pushUndoSnapshot() {
-    const snap = JSON.stringify(lines.value);
+    const snap = JSON.stringify(
+      tracks.value.map((t) => ({ id: t.id, lines: t.lines }))
+    );
     if (undoStack.value.length > 0 && undoStack.value[undoStack.value.length - 1] === snap) {
       return;
     }
@@ -758,22 +1169,35 @@ export const useProjectStore = defineStore('project', () => {
     const prev = undoStack.value.pop();
     if (!prev) return;
     try {
-      const restored = JSON.parse(prev) as AlignedLyricLine[];
-      lines.value = restored;
+      const parsed = JSON.parse(prev) as
+        | AlignedLyricLine[]
+        | { id: string; lines: AlignedLyricLine[] }[];
+      if (Array.isArray(parsed) && parsed.length > 0 && 'words' in parsed[0]) {
+        primaryTrack.value.lines = parsed as AlignedLyricLine[];
+      } else if (Array.isArray(parsed)) {
+        const snapList = parsed as { id: string; lines: AlignedLyricLine[] }[];
+        snapList.forEach((entry, idx) => {
+          const target = tracks.value.find((t) => t.id === entry.id) ?? tracks.value[idx];
+          if (target) {
+            target.lines = entry.lines;
+          }
+        });
+      }
     } catch {
       // Ignore malformed snapshot
     }
   }
 
-  function syncCaseToAlignedLinesIfMatching() {
-    if (lines.value.length === 0) return;
-    const parsed = parseRawLyrics(rawLyrics.value);
-    if (parsed.length !== lines.value.length) return;
+  function syncCaseToAlignedLinesIfMatching(trackIndex = 0) {
+    const track = tracks.value[trackIndex];
+    if (!track || track.lines.length === 0) return;
+    const parsed = parseRawLyrics(track.rawLyrics);
+    if (parsed.length !== track.lines.length) return;
     for (let i = 0; i < parsed.length; i++) {
-      if (parsed[i].words.length !== lines.value[i].words.length) return;
+      if (parsed[i].words.length !== track.lines[i].words.length) return;
     }
     pushUndoSnapshot();
-    lines.value = lines.value.map((line, lIdx) => ({
+    track.lines = track.lines.map((line, lIdx) => ({
       ...line,
       text: parsed[lIdx].text,
       words: line.words.map((w, wIdx) => ({
@@ -781,7 +1205,7 @@ export const useProjectStore = defineStore('project', () => {
         text: parsed[lIdx].words[wIdx],
       })),
     }));
-    syncedLyricsSnapshot.value = rawLyrics.value.trim();
+    track.syncedLyricsSnapshot = track.rawLyrics.trim();
   }
 
   function toSentenceCaseLine(line: string): string {
@@ -795,28 +1219,32 @@ export const useProjectStore = defineStore('project', () => {
     return lower;
   }
 
-  function toSentenceCaseLyrics() {
-    if (!rawLyrics.value.trim()) return;
-    const normalized = rawLyrics.value
+  function toSentenceCaseLyrics(trackIndex = activeLyricsTabIndex.value) {
+    const track = tracks.value[trackIndex];
+    if (!track || !track.rawLyrics.trim()) return;
+    const normalized = track.rawLyrics
       .split(CR + LF)
       .join(LF)
       .split(CR)
       .join(LF);
-    rawLyrics.value = normalized
+    track.rawLyrics = normalized
       .split(LF)
       .map((line) => toSentenceCaseLine(line))
       .join(LF);
-    syncCaseToAlignedLinesIfMatching();
+    syncCaseToAlignedLinesIfMatching(trackIndex);
   }
 
-  function toUpperCaseLyrics() {
-    if (!rawLyrics.value.trim()) return;
-    rawLyrics.value = rawLyrics.value.toUpperCase();
-    syncCaseToAlignedLinesIfMatching();
+  function toUpperCaseLyrics(trackIndex = activeLyricsTabIndex.value) {
+    const track = tracks.value[trackIndex];
+    if (!track || !track.rawLyrics.trim()) return;
+    track.rawLyrics = track.rawLyrics.toUpperCase();
+    syncCaseToAlignedLinesIfMatching(trackIndex);
   }
 
-  function stripSectionHeaders() {
-    const normalized = rawLyrics.value
+  function stripSectionHeaders(trackIndex = activeLyricsTabIndex.value) {
+    const track = tracks.value[trackIndex];
+    if (!track) return;
+    const normalized = track.rawLyrics
       .split(CR + LF)
       .join(LF)
       .split(CR)
@@ -831,7 +1259,57 @@ export const useProjectStore = defineStore('project', () => {
         return true;
       })
       .join(LF);
-    rawLyrics.value = cleaned.trim();
+    track.rawLyrics = cleaned.trim();
+  }
+
+  async function alignTrackWithVocalAudio(
+    track: LyricsTrack,
+    effectiveLinesPerFrame: number
+  ): Promise<{ aligned: AlignedLyricLine[]; source: 'whisper' | 'waveform' }> {
+    const targetVocal = track.vocalFile;
+    const targetEnv = track.rmsEnvelope;
+    const targetHz = track.rmsHz;
+    const targetDur = track.vocalDuration || duration.value;
+
+    if (isTauriEnv.value && systemCaps.value.whisperAvailable && targetVocal) {
+      try {
+        const ext = targetVocal.name.split('.').pop() || 'mp3';
+        const b64 = await fileToBase64(targetVocal);
+        const lyricWords = parseRawLyrics(track.rawLyrics).flatMap((l) => l.words);
+        const resp = await invoke<WhisperAlignmentResponse>('transcribe_whisper_words', {
+          audioBase64: b64,
+          audioExt: ext,
+          lyricWords,
+        });
+        if (resp.available && resp.words.length >= 3) {
+          return {
+            aligned: alignLyricsWithWhisperWords(
+              track.rawLyrics,
+              resp.words,
+              targetDur,
+              targetEnv,
+              targetHz,
+              effectiveLinesPerFrame,
+              Boolean(resp.exactAligned)
+            ),
+            source: 'whisper',
+          };
+        }
+      } catch {
+        // Fall back gracefully to vocal envelope aligner
+      }
+    }
+
+    return {
+      aligned: alignLyricsWithWaveform(
+        track.rawLyrics,
+        targetDur,
+        targetEnv,
+        targetHz,
+        effectiveLinesPerFrame
+      ),
+      source: 'waveform',
+    };
   }
 
   async function runFullAlignment(progressStart = 12) {
@@ -851,56 +1329,63 @@ export const useProjectStore = defineStore('project', () => {
     }, 280);
 
     try {
-      let aligned: AlignedLyricLine[] | null = null;
-
       if (isTauriEnv.value && !systemCaps.value.whisperAvailable) {
         await detectSystemCapabilities();
       }
 
-      if (isTauriEnv.value && systemCaps.value.whisperAvailable && vocalFile.value) {
-        alignmentMessage.value = 'Syncing lyrics…';
-        submitStatusMessage.value = 'Syncing lyrics…';
-        try {
-          const ext = vocalFile.value.name.split('.').pop() || 'mp3';
-          const b64 = await fileToBase64(vocalFile.value);
-          const lyricWords = parseRawLyrics(rawLyrics.value).flatMap((l) => l.words);
-          const resp = await invoke<WhisperAlignmentResponse>('transcribe_whisper_words', {
-            audioBase64: b64,
-            audioExt: ext,
-            lyricWords,
-          });
-          if (resp.available && resp.words.length >= 3) {
-            aligned = alignLyricsWithWhisperWords(
-              rawLyrics.value,
-              resp.words,
-              duration.value,
-              rmsEnvelope.value,
-              rmsHz.value,
-              options.value.linesPerFrame,
-              Boolean(resp.exactAligned)
-            );
-            alignmentSource.value = 'whisper';
-          }
-        } catch {
-          // Fall back gracefully to vocal envelope aligner
+      const effectiveLinesPerFrame =
+        tracks.value.length > 1
+          ? Math.min(2, Math.max(1, options.value.linesPerFrame))
+          : options.value.linesPerFrame;
+      if (tracks.value.length > 1 && options.value.linesPerFrame > 2) {
+        options.value.linesPerFrame = 2;
+      }
+
+      // 1. Align Primary Track (anchored via isPrimary, regardless of visual tab order)
+      const primary = primaryTrack.value;
+      const primaryRes = await alignTrackWithVocalAudio(primary, effectiveLinesPerFrame);
+      primary.lines = primaryRes.aligned;
+      primary.syncedLyricsSnapshot = primary.rawLyrics.trim();
+      primary.vocalSyncedKey = getTrackVocalKey(primary);
+      alignmentSource.value = primaryRes.source;
+
+      // 2. Align Non-Primary Tracks
+      for (const tr of tracks.value) {
+        if (tr.isPrimary) continue;
+        if (!tr.rawLyrics.trim()) {
+          tr.lines = [];
+          tr.syncedLyricsSnapshot = '';
+          tr.vocalSyncedKey = getTrackVocalKey(tr);
+          continue;
         }
+        if (tr.vocalFile) {
+          const secRes = await alignTrackWithVocalAudio(tr, effectiveLinesPerFrame);
+          tr.lines = secRes.aligned;
+        } else if (tr.timingMode === 'paired') {
+          tr.lines = alignPairedTrackToPrimary(
+            tr.rawLyrics,
+            primary.lines,
+            primary.rmsEnvelope,
+            primary.rmsHz,
+            effectiveLinesPerFrame
+          );
+        } else {
+          tr.lines = alignLyricsWithWaveform(
+            tr.rawLyrics,
+            duration.value,
+            primary.rmsEnvelope,
+            primary.rmsHz,
+            effectiveLinesPerFrame
+          );
+        }
+        tr.syncedLyricsSnapshot = tr.rawLyrics.trim();
+        tr.vocalSyncedKey = getTrackVocalKey(tr);
       }
 
-      if (!aligned) {
-        aligned = alignLyricsWithWaveform(
-          rawLyrics.value,
-          duration.value,
-          rmsEnvelope.value,
-          rmsHz.value,
-          options.value.linesPerFrame
-        );
-        alignmentSource.value = 'waveform';
-      }
-
-      lines.value = aligned;
-      syncedLyricsSnapshot.value = rawLyrics.value.trim();
       selectedLineIndex.value = 0;
-      selectedWordId.value = aligned[0]?.words[0]?.id ?? null;
+      const activeTrackLines =
+        tracks.value[activeTimingTrackIndex.value]?.lines ?? primary.lines;
+      selectedWordId.value = activeTrackLines[0]?.words[0]?.id ?? null;
       undoStack.value = [];
       submitProgress.value = 100;
       submitStatusMessage.value = 'Ready!';
@@ -911,124 +1396,167 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function runStemSeparationForTrack(trackIndex: number): Promise<boolean> {
+    const tr = tracks.value[trackIndex];
+    if (!tr || !tr.vocalFile) return true;
+    const sourceKey = `${tr.vocalFilePath || tr.vocalFileName}:${tr.vocalFile.size}:${separationQuality.value}`;
+    if (!tr.needsStemSeparation) return true;
+    if (tr.isPrimary && lastSeparatedKey.value === sourceKey) return true;
+
+    if (!isTauriEnv.value) {
+      separationError.value =
+        'Built-in AI stem extraction runs in the macOS desktop app. Continuing with lyrics sync in browser preview mode.';
+      return true;
+    }
+
+    if (!systemCaps.value.separatorAvailable) {
+      await detectSystemCapabilities();
+    }
+    if (!systemCaps.value.separatorAvailable) {
+      separationError.value =
+        'AI Stem Separator is not installed yet. Click "Download & Install Automatically" in Studio Setup, or click "Skip" next to the vocal file.';
+      showFirstRunSetupRef.value = true;
+      return false;
+    }
+
+    isSeparatingStems.value = true;
+    tr.isSeparatingStems = true;
+    submitProgress.value = 3;
+    submitStatusMessage.value = `Extracting vocals (${tr.name})…`;
+
+    let unlistenSep: UnlistenFn | null = null;
+    try {
+      unlistenSep = await listen<SeparationProgressEvent>('separation-progress', (ev) => {
+        const pct = Math.max(0, Math.min(84, ev.payload.percent));
+        if (pct > submitProgress.value) {
+          submitProgress.value = pct;
+        }
+        if (ev.payload.message) {
+          submitStatusMessage.value = ev.payload.message;
+        }
+      });
+
+      const ext = tr.vocalFile.name.split('.').pop() || 'mp3';
+      const directPath = tr.vocalFilePath || null;
+      const b64 = directPath ? '' : await fileToBase64(tr.vocalFile);
+      const songTitleHint =
+        [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') ||
+        title.value.trim() ||
+        null;
+
+      const res = await invoke<SeparateStemsResponse>('separate_audio_stems', {
+        request: {
+          audioPath: directPath,
+          audioBase64: b64,
+          audioExt: ext,
+          mode: separationQuality.value,
+          songTitle: songTitleHint,
+        },
+      });
+
+      submitProgress.value = Math.max(submitProgress.value, 84);
+      submitStatusMessage.value = 'Loading stems…';
+
+      const vocalPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+        filePath: res.vocalPath,
+        fileName: null,
+      });
+      const leadVocalFile = base64ToFile(
+        vocalPayload.base64Data,
+        vocalPayload.fileName,
+        vocalPayload.mimeType
+      );
+
+      if (tr.isPrimary) {
+        await selectVocalFile(leadVocalFile, vocalPayload.filePath, { skipClassify: true });
+
+        const instPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+          filePath: res.instrumentalPath,
+          fileName: null,
+        });
+        const instFileObj = base64ToFile(
+          instPayload.base64Data,
+          instPayload.fileName,
+          instPayload.mimeType
+        );
+        await selectInstrumentalFile(instFileObj, instPayload.filePath, {
+          skipAutoDetectBacking: true,
+        });
+
+        if (res.backingVocalPath) {
+          const bvPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+            filePath: res.backingVocalPath,
+            fileName: null,
+          });
+          const bvFileObj = base64ToFile(
+            bvPayload.base64Data,
+            bvPayload.fileName,
+            bvPayload.mimeType
+          );
+          await selectBackingVocalFile(bvFileObj, bvPayload.filePath, true);
+        } else {
+          await selectBackingVocalFile(null);
+        }
+
+        lastSeparatedKey.value = sourceKey;
+      } else {
+        // Non-primary track: load ONLY its extracted vocal stem without replacing the main instrumental
+        await selectTrackVocalFile(trackIndex, leadVocalFile, vocalPayload.filePath, {
+          skipClassify: true,
+        });
+      }
+
+      submitProgress.value = 88;
+      return true;
+    } catch (err) {
+      separationError.value = err instanceof Error ? err.message : String(err);
+      submitProgress.value = 0;
+      submitStatusMessage.value = '';
+      return false;
+    } finally {
+      unlistenSep?.();
+      tr.isSeparatingStems = false;
+      isSeparatingStems.value = false;
+    }
+  }
+
+  async function applyBasicsChangesAndResync() {
+    if (isBusySubmitting.value) return;
+    separationError.value = null;
+    submitProgress.value = 0;
+    submitStatusMessage.value = '';
+
+    let separatedAny = false;
+    for (let i = 0; i < tracks.value.length; i++) {
+      if (tracks.value[i].needsStemSeparation && tracks.value[i].vocalFile) {
+        const ok = await runStemSeparationForTrack(i);
+        if (!ok) return;
+        separatedAny = true;
+      }
+    }
+
+    await runFullAlignment(separatedAny ? 88 : 14);
+    submitProgress.value = 0;
+    submitStatusMessage.value = '';
+  }
+
   async function submitSetup() {
     if (!canSubmit.value || isBusySubmitting.value) return;
     separationError.value = null;
     submitProgress.value = 0;
     submitStatusMessage.value = '';
 
-    const sourceKey = `${vocalFilePath.value || vocalFileName.value}:${vocalFile.value?.size ?? 0}:${separationQuality.value}`;
+    const pIdx = primaryTrackIndex.value;
+    const pTrack = primaryTrack.value;
+    const sourceKey = `${pTrack.vocalFilePath || pTrack.vocalFileName}:${pTrack.vocalFile?.size ?? 0}:${separationQuality.value}`;
     const shouldSeparate =
-      needsStemSeparation.value &&
-      Boolean(vocalFile.value) &&
+      pTrack.needsStemSeparation &&
+      Boolean(pTrack.vocalFile) &&
       lastSeparatedKey.value !== sourceKey;
 
-    if (shouldSeparate && vocalFile.value) {
-      if (!isTauriEnv.value) {
-        separationError.value =
-          'Built-in AI stem extraction runs in the macOS desktop app. Continuing with lyrics sync in browser preview mode.';
-      } else {
-        if (!systemCaps.value.separatorAvailable) {
-          await detectSystemCapabilities();
-        }
-        if (!systemCaps.value.separatorAvailable) {
-          separationError.value =
-            'AI Stem Separator is not installed yet. Click "Download & Install Automatically" in Studio Setup, or click "Already vocals? Skip" above.';
-          showFirstRunSetupRef.value = true;
-          return;
-        }
-
-        isSeparatingStems.value = true;
-        submitProgress.value = 3;
-        submitStatusMessage.value = 'Loading AI engine…';
-
-        let unlistenSep: UnlistenFn | null = null;
-        try {
-          unlistenSep = await listen<SeparationProgressEvent>('separation-progress', (ev) => {
-            const pct = Math.max(0, Math.min(84, ev.payload.percent));
-            if (pct > submitProgress.value) {
-              submitProgress.value = pct;
-            }
-            if (ev.payload.message) {
-              submitStatusMessage.value = ev.payload.message;
-            }
-          });
-
-          const ext = vocalFile.value.name.split('.').pop() || 'mp3';
-          const directPath = vocalFilePath.value || null;
-          const b64 = directPath ? '' : await fileToBase64(vocalFile.value);
-          const songTitleHint =
-            [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') ||
-            title.value.trim() ||
-            null;
-
-          const res = await invoke<SeparateStemsResponse>('separate_audio_stems', {
-            request: {
-              audioPath: directPath,
-              audioBase64: b64,
-              audioExt: ext,
-              mode: separationQuality.value,
-              songTitle: songTitleHint,
-            },
-          });
-
-          submitProgress.value = Math.max(submitProgress.value, 84);
-          submitStatusMessage.value = 'Loading stems…';
-
-          // 1. Load extracted Lead Vocal stem for waveform + MMS_FA alignment
-          const vocalPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
-            filePath: res.vocalPath,
-            fileName: null,
-          });
-          const leadVocalFile = base64ToFile(
-            vocalPayload.base64Data,
-            vocalPayload.fileName,
-            vocalPayload.mimeType
-          );
-          await selectVocalFile(leadVocalFile, vocalPayload.filePath, { skipClassify: true });
-
-          // 2. Load extracted Instrumental (or Karaoke Backing in FAST mode)
-          const instPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
-            filePath: res.instrumentalPath,
-            fileName: null,
-          });
-          const instFileObj = base64ToFile(
-            instPayload.base64Data,
-            instPayload.fileName,
-            instPayload.mimeType
-          );
-          await selectInstrumentalFile(instFileObj, instPayload.filePath, {
-            skipAutoDetectBacking: true,
-          });
-
-          // 3. Load Backing Vocals stem if MAX (3-Stem) mode produced one
-          if (res.backingVocalPath) {
-            const bvPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
-              filePath: res.backingVocalPath,
-              fileName: null,
-            });
-            const bvFileObj = base64ToFile(
-              bvPayload.base64Data,
-              bvPayload.fileName,
-              bvPayload.mimeType
-            );
-            await selectBackingVocalFile(bvFileObj, bvPayload.filePath, true);
-          } else {
-            await selectBackingVocalFile(null);
-          }
-
-          lastSeparatedKey.value = sourceKey;
-          submitProgress.value = 88;
-        } catch (err) {
-          separationError.value = err instanceof Error ? err.message : String(err);
-          submitProgress.value = 0;
-          submitStatusMessage.value = '';
-          return;
-        } finally {
-          unlistenSep?.();
-          isSeparatingStems.value = false;
-        }
-      }
+    if (shouldSeparate) {
+      const ok = await runStemSeparationForTrack(pIdx);
+      if (!ok) return;
     }
 
     await runFullAlignment(shouldSeparate ? 88 : 14);
@@ -1042,7 +1570,14 @@ export const useProjectStore = defineStore('project', () => {
   async function resyncWordsFromCurrentLines() {
     if (lines.value.length === 0) return;
     pushUndoSnapshot();
-    lines.value = resyncWordsWithinLines(lines.value, rmsEnvelope.value, rmsHz.value);
+    const pEnv = primaryTrack.value.rmsEnvelope;
+    const pHz = primaryTrack.value.rmsHz;
+    tracks.value.forEach((tr) => {
+      if (tr.lines.length === 0) return;
+      const env = tr.rmsEnvelope ?? pEnv;
+      const hz = tr.rmsEnvelope ? tr.rmsHz : pHz;
+      tr.lines = resyncWordsWithinLines(tr.lines, env, hz);
+    });
     showResyncModal.value = false;
   }
 
@@ -1053,9 +1588,12 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function setLinesPerFrame(newCount: number) {
-    const clamped = Math.max(1, Math.min(8, Math.round(newCount)));
+    const cap = tracks.value.length > 1 ? 2 : 8;
+    const clamped = Math.max(1, Math.min(cap, Math.round(newCount)));
     options.value.linesPerFrame = clamped;
-    assignFramesToLines(lines.value, clamped);
+    tracks.value.forEach((tr) => {
+      assignFramesToLines(tr.lines, clamped);
+    });
   }
 
   function updateBoundingBox(patch: Partial<Pick<KaraokeVisualOptions, 'boxLeft' | 'boxTop' | 'boxWidth' | 'boxHeight'>>) {
@@ -1102,22 +1640,30 @@ export const useProjectStore = defineStore('project', () => {
   /**
    * Updates a line's [startSec, endSec] while clamping cleanly against adjacent lines
    * and scaling its child words proportionally.
+   * When editing Track 0, automatically rescales linked 'paired' lines in Tracks 1..2.
    */
-  function updateLineTiming(lineIdx: number, rawStart: number, rawEnd: number) {
-    const line = lines.value[lineIdx];
+  function updateLineTiming(
+    lineIdx: number,
+    rawStart: number,
+    rawEnd: number,
+    trackIndex = activeTimingTrackIndex.value
+  ) {
+    const targetTrack = tracks.value[trackIndex] ?? tracks.value[0];
+    const targetLines = targetTrack.lines;
+    const line = targetLines[lineIdx];
     if (!line) return;
 
-    const minAllowed = lineIdx > 0 ? lines.value[lineIdx - 1].endSec + 0.01 : 0;
+    const minAllowed = lineIdx > 0 ? targetLines[lineIdx - 1].endSec + 0.01 : 0;
     const maxAllowed =
-      lineIdx < lines.value.length - 1
-        ? lines.value[lineIdx + 1].startSec - 0.01
+      lineIdx < targetLines.length - 1
+        ? targetLines[lineIdx + 1].startSec - 0.01
         : Math.max(duration.value, line.endSec + 5);
 
     const minDur = Math.max(0.12, line.words.length * 0.04);
     if (maxAllowed - minAllowed < minDur) return;
 
-    let nextStart = Math.max(minAllowed, Math.min(maxAllowed - minDur, rawStart));
-    let nextEnd = Math.max(nextStart + minDur, Math.min(maxAllowed, rawEnd));
+    const nextStart = Math.max(minAllowed, Math.min(maxAllowed - minDur, rawStart));
+    const nextEnd = Math.max(nextStart + minDur, Math.min(maxAllowed, rawEnd));
 
     const oldStart = line.startSec;
     const oldSpan = Math.max(0.001, line.endSec - oldStart);
@@ -1133,14 +1679,34 @@ export const useProjectStore = defineStore('project', () => {
     line.startSec = Number(nextStart.toFixed(3));
     line.endSec = Number(nextEnd.toFixed(3));
     alignmentSource.value = 'manual';
+
+    if (targetTrack.isPrimary) {
+      for (const sec of tracks.value) {
+        if (!sec.isPrimary && sec.timingMode === 'paired' && !sec.vocalFile && sec.lines[lineIdx]) {
+          sec.lines[lineIdx] = rescaleLineWordsToWindow(
+            sec.lines[lineIdx],
+            line.startSec,
+            line.endSec
+          );
+        }
+      }
+    }
   }
 
   /**
    * Updates an individual word's [startSec, endSec] in Word Timings view,
    * clamping cleanly against neighboring words and syncing parent line bounds.
    */
-  function updateWordTiming(lineIdx: number, wordIdx: number, rawStart: number, rawEnd: number) {
-    const line = lines.value[lineIdx];
+  function updateWordTiming(
+    lineIdx: number,
+    wordIdx: number,
+    rawStart: number,
+    rawEnd: number,
+    trackIndex = activeTimingTrackIndex.value
+  ) {
+    const targetTrack = tracks.value[trackIndex] ?? tracks.value[0];
+    const targetLines = targetTrack.lines;
+    const line = targetLines[lineIdx];
     if (!line) return;
     const word = line.words[wordIdx];
     if (!word) return;
@@ -1149,14 +1715,14 @@ export const useProjectStore = defineStore('project', () => {
     if (wordIdx > 0) {
       minAllowed = line.words[wordIdx - 1].endSec + 0.005;
     } else if (lineIdx > 0) {
-      minAllowed = lines.value[lineIdx - 1].endSec + 0.01;
+      minAllowed = targetLines[lineIdx - 1].endSec + 0.01;
     }
 
     let maxAllowed = Math.max(duration.value, line.endSec + 5);
     if (wordIdx < line.words.length - 1) {
       maxAllowed = line.words[wordIdx + 1].startSec - 0.005;
-    } else if (lineIdx < lines.value.length - 1) {
-      maxAllowed = lines.value[lineIdx + 1].startSec - 0.01;
+    } else if (lineIdx < targetLines.length - 1) {
+      maxAllowed = targetLines[lineIdx + 1].startSec - 0.01;
     }
 
     const minDur = 0.04;
@@ -1176,33 +1742,35 @@ export const useProjectStore = defineStore('project', () => {
   /**
    * Live Tap-Sync helper: stamps the selected line's start to currentTime and advances selection!
    */
-  function tapSyncCurrentLine() {
-    if (lines.value.length === 0) return;
+  function tapSyncCurrentLine(trackIndex = activeTimingTrackIndex.value) {
+    const targetTrack = tracks.value[trackIndex] ?? tracks.value[0];
+    const targetLines = targetTrack.lines;
+    if (targetLines.length === 0) return;
     pushUndoSnapshot();
-    const idx = Math.max(0, Math.min(lines.value.length - 1, selectedLineIndex.value));
+    const idx = Math.max(0, Math.min(targetLines.length - 1, selectedLineIndex.value));
     const t = Number(currentTime.value.toFixed(3));
-    const curLine = lines.value[idx];
+    const curLine = targetLines[idx];
 
     // Trim previous line's end if it overlaps currentTime
-    if (idx > 0 && lines.value[idx - 1].endSec > t - 0.02) {
-      const prev = lines.value[idx - 1];
+    if (idx > 0 && targetLines[idx - 1].endSec > t - 0.02) {
+      const prev = targetLines[idx - 1];
       const trimmedEnd = Math.max(prev.startSec + 0.12, t - 0.02);
-      updateLineTiming(idx - 1, prev.startSec, trimmedEnd);
+      updateLineTiming(idx - 1, prev.startSec, trimmedEnd, trackIndex);
     }
 
     const curDur = Math.max(0.8, curLine.endSec - curLine.startSec);
-    const maxNext = idx < lines.value.length - 1 ? lines.value[idx + 1].endSec - 0.15 : duration.value;
+    const maxNext = idx < targetLines.length - 1 ? targetLines[idx + 1].endSec - 0.15 : duration.value;
     // Also push next line's start forward if needed so curLine has room
-    if (idx < lines.value.length - 1 && lines.value[idx + 1].startSec < t + 0.4) {
-      const next = lines.value[idx + 1];
+    if (idx < targetLines.length - 1 && targetLines[idx + 1].startSec < t + 0.4) {
+      const next = targetLines[idx + 1];
       const shiftedStart = Math.min(next.endSec - 0.12, t + Math.min(curDur, 1.5));
       if (shiftedStart > next.startSec) {
-        updateLineTiming(idx + 1, shiftedStart, Math.max(shiftedStart + 0.3, next.endSec));
+        updateLineTiming(idx + 1, shiftedStart, Math.max(shiftedStart + 0.3, next.endSec), trackIndex);
       }
     }
 
-    updateLineTiming(idx, t, Math.min(maxNext, t + curDur));
-    if (idx < lines.value.length - 1) {
+    updateLineTiming(idx, t, Math.min(maxNext, t + curDur), trackIndex);
+    if (idx < targetLines.length - 1) {
       selectedLineIndex.value = idx + 1;
     }
   }
@@ -1221,6 +1789,7 @@ export const useProjectStore = defineStore('project', () => {
       title: title.value,
       artist: artist.value,
       lines: shiftedLines.value,
+      tracks: shiftedTracks.value,
       options: options.value,
       durationSec: duration.value,
       quality: '1080p',
@@ -1235,6 +1804,7 @@ export const useProjectStore = defineStore('project', () => {
       title: title.value,
       artist: artist.value,
       lines: shiftedLines.value,
+      tracks: shiftedTracks.value,
     });
     const safeName = sanitizeFileBase(title.value, 'KaraoCraft_Lyrics');
     triggerBrowserDownload(`${safeName}.lrc`, content, 'text/plain;charset=utf-8');
@@ -1249,9 +1819,21 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function serializeProjectJson(): string {
+    const serializedTracks: SerializedLyricsTrack[] = tracks.value.map((t) => ({
+      id: t.id,
+      name: t.name,
+      isPrimary: t.isPrimary,
+      timingMode: t.timingMode,
+      rawLyrics: t.rawLyrics,
+      vocalFileName: t.vocalFileName,
+      vocalFilePath: t.vocalFilePath,
+      style: { ...t.style },
+      lines: t.lines,
+    }));
+
     const payload = {
       app: 'KaraoCraft',
-      version: 2,
+      version: 3,
       savedAt: new Date().toISOString(),
       title: title.value,
       artist: artist.value,
@@ -1274,6 +1856,7 @@ export const useProjectStore = defineStore('project', () => {
       duration: duration.value,
       options: options.value,
       lines: lines.value,
+      tracks: serializedTracks,
     };
     return JSON.stringify(payload, null, 2);
   }
@@ -1340,24 +1923,88 @@ export const useProjectStore = defineStore('project', () => {
     projectFileError.value = null;
     const data = parseAndValidateProjectJson(rawText);
 
+    // Reset any previously loaded extra vocal buffers
+    audioEngine.reset();
+
     if (typeof data.title === 'string') title.value = data.title;
     if (typeof data.artist === 'string') artist.value = data.artist;
-    rawLyrics.value = data.rawLyrics;
-    syncedLyricsSnapshot.value = data.rawLyrics.trim();
 
     if (data.options && typeof data.options === 'object') {
       options.value = { ...options.value, ...data.options };
     }
 
-    lines.value = data.lines;
+    if (Array.isArray(data.tracks) && data.tracks.length > 0) {
+      const hasExplicitPrimary = data.tracks.some((st) => st.isPrimary === true);
+      tracks.value = data.tracks.slice(0, 3).map((st, idx) => {
+        const isPrimary = hasExplicitPrimary ? Boolean(st.isPrimary) : idx === 0;
+        const base = createDefaultTrack(idx);
+        const mode: TrackTimingMode =
+          st.timingMode === 'independent' ? 'independent' : 'paired';
+        const mergedStyle: TrackVisualStyle = {
+          activeColor:
+            st.style?.activeColor ||
+            (isPrimary ? options.value.activeColor : base.style.activeColor),
+          fontScale:
+            typeof st.style?.fontScale === 'number' ? st.style.fontScale : base.style.fontScale,
+          highlightMode:
+            st.style?.highlightMode === 'line' || st.style?.highlightMode === 'static'
+              ? st.style.highlightMode
+              : 'sweep',
+        };
+        const tr: LyricsTrack = {
+          ...base,
+          id: st.id || base.id,
+          name: st.name || base.name,
+          isPrimary,
+          timingMode: isPrimary ? 'paired' : mode,
+          rawLyrics: st.rawLyrics,
+          syncedLyricsSnapshot: st.rawLyrics.trim(),
+          vocalSyncedKey: '',
+          lines: st.lines,
+          vocalFileName: typeof st.vocalFileName === 'string' ? st.vocalFileName : '',
+          vocalFilePath: typeof st.vocalFilePath === 'string' ? st.vocalFilePath : '',
+          style: mergedStyle,
+        };
+        return tr;
+      });
+      options.value.activeColor = primaryTrack.value.style.activeColor;
+    } else {
+      const primary = createDefaultTrack(0);
+      primary.rawLyrics = data.rawLyrics;
+      primary.syncedLyricsSnapshot = data.rawLyrics.trim();
+      primary.lines = data.lines;
+      primary.vocalFileName = typeof data.vocalFileName === 'string' ? data.vocalFileName : '';
+      primary.vocalFilePath = typeof data.vocalFilePath === 'string' ? data.vocalFilePath : '';
+      primary.style.activeColor = options.value.activeColor;
+      tracks.value = [primary];
+    }
+
+    if (!options.value.multiTrackLayout) {
+      options.value.multiTrackLayout = 'sections';
+    }
+
+    activeLyricsTabIndex.value = 0;
+    activeTimingTrackIndex.value = 0;
+    lyricsViewMode.value = 'full';
+
+    if (tracks.value.length > 1 && options.value.linesPerFrame > 2) {
+      options.value.linesPerFrame = 2;
+    }
+
     lyricsOffsetSec.value = typeof data.lyricsOffsetSec === 'number' ? data.lyricsOffsetSec : 0;
-    assignFramesToLines(lines.value, options.value.linesPerFrame);
+    tracks.value.forEach((tr) => {
+      assignFramesToLines(tr.lines, options.value.linesPerFrame);
+    });
     if (typeof data.duration === 'number' && data.duration > 0) {
       duration.value = data.duration;
     }
 
-    if (typeof data.vocalFileName === 'string') vocalFileName.value = data.vocalFileName;
-    if (typeof data.vocalFilePath === 'string') vocalFilePath.value = data.vocalFilePath;
+    if (typeof data.vocalFileName === 'string' && !vocalFileName.value) {
+      vocalFileName.value = data.vocalFileName;
+    }
+    if (typeof data.vocalFilePath === 'string' && !vocalFilePath.value) {
+      vocalFilePath.value = data.vocalFilePath;
+    }
     if (typeof data.instrumentalFileName === 'string') instrumentalFileName.value = data.instrumentalFileName;
     if (typeof data.instrumentalFilePath === 'string') instrumentalFilePath.value = data.instrumentalFilePath;
     backingVocalFile.value = null;
@@ -1397,16 +2044,36 @@ export const useProjectStore = defineStore('project', () => {
     selectedWordId.value = lines.value[0]?.words[0]?.id ?? null;
 
     // Reload vocal & instrumental stems from their original file paths in-place (without copying or moving)
-    if (isTauriEnv.value && (data.vocalFilePath || data.vocalFileName)) {
+    if (isTauriEnv.value && (vocalFilePath.value || vocalFileName.value)) {
       try {
         const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
-          filePath: data.vocalFilePath || null,
-          fileName: data.vocalFileName || null,
+          filePath: vocalFilePath.value || null,
+          fileName: vocalFileName.value || null,
         });
         const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-        await selectVocalFile(fileObj, payload.filePath);
+        await selectVocalFile(fileObj, payload.filePath, { skipClassify: true });
+        primaryTrack.value.vocalSyncedKey = getTrackVocalKey(primaryTrack.value);
       } catch {
-        audioError.value = `Vocal audio file not found at saved path (${data.vocalFilePath || data.vocalFileName}). You can re-select it in the Basics tab.`;
+        audioError.value = `Vocal audio file not found at saved path (${vocalFilePath.value || vocalFileName.value}). You can re-select it in the Basics tab.`;
+      }
+    }
+
+    // Reload optional extra track vocal stems (non-primary tracks)
+    if (isTauriEnv.value) {
+      for (let tIdx = 0; tIdx < tracks.value.length; tIdx++) {
+        const tr = tracks.value[tIdx];
+        if (tr.isPrimary || (!tr.vocalFilePath && !tr.vocalFileName)) continue;
+        try {
+          const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+            filePath: tr.vocalFilePath || null,
+            fileName: tr.vocalFileName || null,
+          });
+          const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
+          await selectTrackVocalFile(tIdx, fileObj, payload.filePath, { skipClassify: true });
+          tr.vocalSyncedKey = getTrackVocalKey(tr);
+        } catch {
+          tr.audioError = `Vocal audio file not found (${tr.vocalFilePath || tr.vocalFileName}).`;
+        }
       }
     }
 
@@ -1492,9 +2159,13 @@ export const useProjectStore = defineStore('project', () => {
 
   function newProject() {
     audioEngine.reset();
-    vocalFile.value = null;
-    vocalFileName.value = '';
-    vocalFilePath.value = '';
+    tracks.value = [createDefaultTrack(0)];
+    activeLyricsTabIndex.value = 0;
+    lyricsViewMode.value = 'full';
+    syncSplitScroll.value = true;
+    activeTimingTrackIndex.value = 0;
+    monitorAllVocalsInTimings.value = false;
+    options.value.activeColor = '#3dbeff';
     instrumentalFile.value = null;
     instrumentalFileName.value = '';
     instrumentalFilePath.value = '';
@@ -1517,17 +2188,12 @@ export const useProjectStore = defineStore('project', () => {
     bgImageFilePath.value = '';
     bgImageDataUrl.value = '';
     duration.value = 0;
-    waveformPeaks.value = null;
-    rmsEnvelope.value = null;
     currentTime.value = 0;
     isPlaying.value = false;
     playbackRate.value = 1.0;
     mixMode.value = 'vocal';
     title.value = '';
     artist.value = '';
-    rawLyrics.value = '';
-    syncedLyricsSnapshot.value = '';
-    lines.value = [];
     lyricsOffsetSec.value = 0;
     selectedLineIndex.value = 0;
     selectedWordId.value = null;
@@ -1595,6 +2261,7 @@ export const useProjectStore = defineStore('project', () => {
         title: title.value,
         artist: artist.value,
         lines: shiftedLines.value,
+        tracks: shiftedTracks.value,
         options: options.value,
         durationSec: duration.value,
         quality,
@@ -1741,8 +2408,19 @@ export const useProjectStore = defineStore('project', () => {
     rawLyrics,
     syncedLyricsSnapshot,
     lines,
+    tracks,
+    primaryTrackIndex,
+    primaryTrack,
+    activeLyricsTabIndex,
+    lyricsViewMode,
+    syncSplitScroll,
+    activeTimingTrackIndex,
+    monitorAllVocalsInTimings,
+    maxLinesPerFrame,
+    anyTrackNeedsStemSeparation,
     lyricsOffsetSec,
     shiftedLines,
+    shiftedTracks,
     selectedLineIndex,
     selectedWordId,
     isAligning,
@@ -1761,6 +2439,16 @@ export const useProjectStore = defineStore('project', () => {
     activeLineIndexAtPlayhead,
     detectSystemCapabilities,
     selectVocalFile,
+    selectTrackVocalFile,
+    browseTrackVocalFile,
+    clearTrackVocalFile,
+    addLyricsTrack,
+    removeLyricsTrack,
+    reorderLyricsTracks,
+    renameLyricsTrack,
+    setTrackTimingMode,
+    setTrackStyle,
+    applyBasicsChangesAndResync,
     selectInstrumentalFile,
     selectBackingVocalFile,
     selectBgImageFile,

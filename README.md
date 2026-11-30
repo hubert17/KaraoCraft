@@ -2,29 +2,37 @@
 
 > A desktop-native, studio-grade karaoke video creator and timing editor for **macOS Apple Silicon** built with **Tauri v2**, **Rust**, and **Vue 3**.
 
-KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired by professional karaoke timing tools and the Croonify workflow, KaraoCraft enables creators to take isolated vocal stems, automatically align lyrics down to the syllable with local AI, polish timings with micro-adjusters, customize visual layout with a live 4-corner bounding box, and export broadcast-ready 1080p 60fps karaoke videos and `.ass` subtitles.
+KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired by professional karaoke timing tools and the Croonify workflow, KaraoCraft enables creators to drop full songs or isolated vocal stems, extract clean backing tracks locally, align up to **3 synchronized lyrics tabs** (multilingual, multi-script, or duets) down to the syllable with local AI, polish timings on interactive waveforms, customize visual layouts with a live 4-corner bounding box, and export broadcast-ready 1080p 60fps karaoke videos and `.ass` subtitles.
 
 ---
 
 ## 🌟 Key Features
 
-### 1. Local AI Phonetic Forced Alignment & Audio Engine
-* **Phonetic Forced Alignment (`MMS_FA` + `uroman` + `pykakasi`):** Uses Meta's Massively Multilingual Speech CTC forced aligner (`torchaudio.pipelines.MMS_FA`) on Apple Silicon GPU (`mps`) / CPU with universal phonetic transliteration (`uroman` & Japanese `pykakasi`) and vocal-sustain tail extension for ~95% word-level accuracy—even on Romaji lyrics for Japanese songs.
+### 1. Built-In AI Stem Extraction, Melody Guide & Audio Engine
+* **Built-In AI Stem Extraction (`MDX-Net` & `BS-Roformer`):** Drop any full song and KaraoCraft automatically detects full mixes vs. isolated vocals via DSP + filename analysis, offering **FAST** (`MDX-Net` Karaoke 2) or **MAX** (`BS-Roformer` 3-Stem: Lead Vocals + Instrumental + Backing Vocals) extraction locally.
+* **Phonetic Forced Alignment (`MMS_FA` + `uroman` + `pykakasi`):** Uses Meta's Massively Multilingual Speech CTC forced aligner (`torchaudio.pipelines.MMS_FA`) on Apple Silicon GPU (`mps`) / CPU with smart transliteration (routing Japanese Kana through `pykakasi` and pure Chinese Hanzi through `uroman` for Mandarin Pinyin) and vocal-sustain tail extension for ~95% word-level accuracy.
+* **Space-Free CJK Tokenization:** Splits unspaced Chinese and Japanese lines cleanly without inserting artificial gaps between characters during live preview or `.ass` rendering.
 * **Whisper + Needleman-Wunsch & Vocal Waveform Fallbacks:** Automatically falls back to OpenAI Whisper / MLX-Whisper DP sequence alignment or built-in RMS vocal-island detection if `torchaudio` is not installed.
-* **Sample-Accurate Web Audio Dual-Stem Engine:** Plays decoded vocal and instrumental `AudioBuffer`s with zero drift, independent mix modes (`Instrumental Only`, `Guide Mix`, `Vocal Stem Only`), and `0.5x–1.5x` speed control—even when reloading projects from `.json`.
+* **DDSP Flute/Synth Melody Guide & 3-Stem Mixer:** Synthesize an optional mono Flute or Synth melody guide from lead vocals, switch monitor mixes (`Instrumental Only`, `Melody Guide Mix`, `Guide Mix`, `Vocal Stem Only`), and fine-tune **Instrumental (`-6 to +6 dB`)**, **Backing Vocals (`-12 to +6 dB`)**, and **Melody Guide (`-9 to +3 dB`)** gain with clipping protection and `0.5x–1.5x` speed control.
 
-### 2. Project Workflow & Studio Tabs
-* **Native Project Save & Open (`.json`):**
-  * **New / Open / Save / Save As (`⌘S` / `⇧⌘S`):** Start fresh, open existing `.json` projects (with validation for non-KaraoCraft JSON files), or save in-place without creating duplicate copies.
-  * **Smart Path Linking:** Stores references to your vocal and instrumental audio files without copying or moving them, and remembers your audio and project folders separately.
-* **Setup & Basics Tab:**
-  * Drag-and-drop or native audio stem picker, Title/Artist metadata, and quick lyric formatting tools (**Sentence case**, **Uppercase**, and **Remove `[Tags]`**).
+### 2. Multi-Lyrics Tabs & Duets (Up to 3 Tabs)
+* **Multilingual, Multi-Script & Duet Workflows (`+ Lyrics`):** Add up to **3 renameable lyrics tabs** in **Basics**—ideal for pairing **Romaji + Japanese + Tagalog**, **Pinyin + Chinese Hanzi**, or **Male + Female** duet vocals.
+* **Full View & Split View:** Switch between focused single-tab editing and a side-by-side 2- or 3-column **Split View** featuring line-number gutters, synchronized vertical scrolling, live line-count match badges (`✓` / `⚠`), and per-tab text utilities (**Sentence case**, **Uppercase**, and **Remove `[Tags]`**).
+* **Draggable Tab Reordering:** Drag tabs with the pointer grip (guided by a vertical insertion cursor) to reorder which lyrics appear at **Top**, **Middle**, or **Bottom** while preserving the `Main` vocal/timing anchor.
+* **Per-Tab Vocal Stems (`Paired` vs. `Duet`):**
+  * **Paired mode:** Automatically inherits line timings from `Main` (with 1-to-1 syllable-to-character timing when token counts match) or uses `-` placeholders for silent slots.
+  * **Duet (`Independent`) mode:** Attach a dedicated vocal stem per tab (with automatic full-song detection and isolated vocal extraction) or time counterpoint parts independently on the shared waveform. Overlapping duet parts automatically render simultaneously in separate slots.
+
+### 3. Project Workflow & Studio Tabs
+* **Native Project Save & Open (`.karaocraft.json` v3):**
+  * **New / Open / Save / Save As (`⌘S` / `⇧⌘S`):** Start fresh, open existing `.karaocraft.json` / `.json` projects (backward-compatible with `v1`–`v3` schemas), or save in-place without creating duplicate copies.
+  * **Smart Path Linking:** Stores references to your per-tab vocal, instrumental, backing vocal, melody guide, and background image files without copying or moving them.
 * **Options Tab:**
-  * **Interactive 4-Corner Bounding Box:** Drag white corner handles directly on the stage preview to resize lyrics margins, line widths, and vertical slot heights.
-  * **Layout Controls:** Horizontal & Vertical centering toggles, lines-per-frame pagination (2, 3, 4, etc.).
-  * **Typography & Palette:** Font size, weight, sung/unsung wipe colors, outline thickness, and background color.
+  * **Interactive 4-Corner Bounding Box:** Drag white corner handles directly on the stage preview to resize lyrics margins, line widths, and vertical slot spacing.
+  * **Sections vs. Grouped Multi-Track Layout:** Defaults to **Sections** (`Top / Middle / Bottom` zones, capped at max 2 lines per frame with simultaneous sweep & 3-second lookahead replacement) with a one-click **Grouped** toggle.
+  * **Per-Track Styling & Palette:** Customize each tab's **Sung Sweep** color, relative **Scale** (defaults: `100%` Main, `80%` additional tabs), and **Highlight Mode** (`Sweep`, `Line`, or `Static`), alongside shared aspect ratio (`4:3` / `16:9`), base/outline colors, bold, and centering toggles.
 * **Line Timings & Word Timings Tabs:**
-  * Line-by-line and word-by-word adjustments with real-time waveform scrubbers, Tap Sync (`T`), inline `-0.05s` / `+0.05s` micro-adjusters, and **Resync Modal**.
+  * **Multi-Tab Timing Switcher:** Switch between all active lyrics tabs to view each tab's waveform, solo its vocal stem (or toggle **Hear All Vocals**), see paired sub-lines under `Main` rows, and polish timings with draggable capsules, Tap Sync (`T`), Undo (`⌘Z`), and the **Resync Modal**.
 * **Broadcast Karaoke Transitions & Video Export Tab:**
   * **Dynamic Background Image:** Attach an optional background image (aspect-ratio-filled with no black bars) that starts at `100%` opacity in the Intro, dims to `40%` 5 seconds before lyrics begin so text pops, brightens back to `100%` across long instrumental breaks and the Outro, and fades out over 3 seconds after the Outro card.
   * **Global Lyrics Offset (`-2.0s` to `+2.0s`):** Non-destructively shift all lyrics earlier or later in `0.5s` increments right from the Video tab.
@@ -32,7 +40,7 @@ KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired
   * **Automatic `------------ Break ------------` Banners:** Auto-inserted across long instrumental gaps (`>= 8.0s`) with a progressive sweep countdown.
   * **Moderate-Gap Hold & Smooth Fades:** Retains lyric frames for ~2 seconds on moderate pauses and applies `250ms` fade-in / `300ms` fade-out transitions in both live preview and `.ass` / MP4 output.
   * **Intro Musical Staff Branding & Outro Cards:** Auto-scheduled Intro card (starting immediately at frame 0 with glowing `𝄞 KaraoCraft` pentagram branding) and Outro card with a subtle `7s` closing watermark.
-  * **One-Click MP4 & Subtitle Export:** Hardware-accelerated H.264 (`h264_videotoolbox`) MP4 rendering via FFmpeg + `libass`, plus `.ass`, Enhanced `.lrc`, and `.json` project export.
+  * **One-Click MP4 & Subtitle Export:** Hardware-accelerated H.264 (`h264_videotoolbox`) MP4 rendering via FFmpeg + `libass` (`720p` / `1080p`), plus multi-track `.ass` and Enhanced `.lrc` export.
 
 ---
 
@@ -52,7 +60,7 @@ KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired
 > After running this once, KaraoCraft will open normally from Applications or Spotlight.
 
 2. **One-Click First-Run Setup:**
-   On first launch, KaraoCraft automatically checks for **FFmpeg** and the **AI Phonetic Aligner (`MMS_FA`)** and offers to download and configure them with one click—no manual Python or Homebrew setup required.
+   On first launch, KaraoCraft automatically checks for **FFmpeg**, the **AI Phonetic Aligner (`MMS_FA`)**, and the **AI Stem Separator** and offers to download and configure them with one click—no manual Python or Homebrew setup required.
 
 ---
 
@@ -118,27 +126,29 @@ npm run tauri build
 KaraoCraft/
 ├── src/
 │   ├── components/
-│   │   ├── BasicsPage.vue        # Audio stems, metadata & lyrics input
-│   │   ├── EditorSidebar.vue     # Left navigation bar
-│   │   ├── HeaderBar.vue         # Top bar with capability status & actions
-│   │   ├── KaraokeRenderer.vue   # Live 16:9 canvas with 4-corner bounding box
-│   │   ├── OptionsPage.vue       # Visual styling, colors, layout & font controls
-│   │   ├── ResyncModal.vue       # Word timing redistribution dialog
-│   │   ├── SetupScreen.vue       # Intake & project initiation view
-│   │   ├── TimingsEditor.vue     # Line & word timing polishing editor
-│   │   ├── UvrGuideModal.vue     # Stem separation guide modal
-│   │   └── VideoExportPage.vue   # MP4 rendering & subtitle exporter view
+│   │   ├── AboutModal.vue          # App info, credits & engine setup shortcut
+│   │   ├── BasicsPage.vue          # Multi-lyrics tabs (1–3), Split View & per-tab vocal stems
+│   │   ├── EditorSidebar.vue       # Left navigation bar & project stats
+│   │   ├── FirstRunSetupModal.vue  # One-click FFmpeg, MMS_FA & stem separator installer
+│   │   ├── HeaderBar.vue           # Top bar with save/open actions & project title
+│   │   ├── KaraokeRenderer.vue     # Live 4:3/16:9 stage with 4-corner box & multi-track sweep
+│   │   ├── OptionsPage.vue         # Visual styling, Sections/Grouped layout & per-track controls
+│   │   ├── ResyncModal.vue         # Word timing redistribution & full re-align dialog
+│   │   ├── SetupScreen.vue         # Initial audio dropzone, stem extraction & lyrics setup
+│   │   ├── TimingsEditor.vue       # Multi-tab line & word timing waveform editor
+│   │   └── VideoExportPage.vue     # Backing mix, gain sliders, MP4 rendering & subtitle export
 │   ├── services/
-│   │   ├── alignmentEngine.ts    # Whisper DP aligner & RMS envelope detector
-│   │   ├── audioEngine.ts        # Dual-stem Web Audio playback & scrubbing
-│   │   └── subtitleExporter.ts   # ASS (\kf tags), LRC, VTT, and SRT generator
+│   │   ├── alignmentEngine.ts      # MMS_FA/Whisper DP aligner, CJK tokenizer & paired sync
+│   │   ├── audioClassifier.ts      # Full-mix vs. isolated-vocal DSP & filename classifier
+│   │   ├── audioEngine.ts          # Multi-vocal, instrumental, backing & melody guide mixer
+│   │   └── subtitleExporter.ts     # Multi-track timeline, ASS (\kf tags), LRC & v3 JSON schema
 │   └── stores/
-│       └── projectStore.ts       # Central Pinia store with undo/redo & state
+│       └── projectStore.ts         # Central Pinia store for multi-track state, undo & export
 ├── src-tauri/
 │   └── src/
-│       └── lib.rs                # Tauri backend: system capabilities, whisper bridge, FFmpeg
+│       └── lib.rs                  # Tauri backend: stem separation, MMS_FA/Whisper, DDSP & FFmpeg
 └── tests/
-    └── karaokeEngine.test.ts     # Automated tests for alignment, ASS export & parsing
+    └── karaokeEngine.test.ts       # Automated tests for alignment, multi-track ASS & validation
 ```
 
 ---
