@@ -164,7 +164,7 @@ async function handleDrop(e: DragEvent) {
                 </button>
                 <div class="text-sm text-slate-500 leading-snug">
                   <div>Drop Song or Vocal Audio</div>
-                  <div class="text-xs text-slate-400 mt-0.5">(.wav, .mp3, .m4a, .flac, ...)</div>
+                  <div class="text-xs text-slate-400 mt-0.5">(.wav, .mp3, .opus, .flac, ...)</div>
                 </div>
               </div>
             </div>

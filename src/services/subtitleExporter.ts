@@ -1,4 +1,9 @@
-import type { AlignedLyricLine } from './alignmentEngine';
+import type {
+  AlignedLyricLine,
+  TrackHighlightMode,
+  TrackTimingMode,
+  TrackVisualStyle,
+} from './alignmentEngine';
 
 export interface KaraokeVisualOptions {
   aspectRatio: '4:3' | '16:9';
@@ -12,6 +17,7 @@ export interface KaraokeVisualOptions {
   hCenter: boolean;
   vCenter: boolean;
   linesPerFrame: number;
+  multiTrackLayout?: 'sections' | 'grouped';
   /** Normalized [0..1] bounding box controlled by the 4 corner circles */
   boxLeft: number;
   boxTop: number;
@@ -76,6 +82,15 @@ export interface FrameGroup {
   isBreak?: boolean;
 }
 
+export interface PresentationTrackInput {
+  id: string;
+  name: string;
+  isPrimary?: boolean;
+  timingMode: TrackTimingMode;
+  lines: AlignedLyricLine[];
+  style: TrackVisualStyle;
+}
+
 export interface ScheduledKaraokeLine {
   id: string;
   line: AlignedLyricLine;
@@ -87,6 +102,18 @@ export interface ScheduledKaraokeLine {
   fadeInSec: number;
   fadeOutSec: number;
   isBreak?: boolean;
+  trackId?: string;
+  trackIndex?: number;
+  layoutMode?: 'sections' | 'grouped';
+  sectionIndex?: number;
+  sectionCount?: number;
+  sectionScales?: number[];
+  subRowIndex?: number;
+  subRowCount?: number;
+  subRowScales?: number[];
+  activeColor?: string;
+  fontScale?: number;
+  highlightMode?: TrackHighlightMode;
 }
 
 export interface TitleCardWindow {
@@ -414,6 +441,568 @@ export function buildKaraokePresentationTimeline(params: {
   };
 }
 
+/**
+ * Computes the vertical center [0..100%] inside the lyrics bounding box for a scheduled line,
+ * supporting both single-track slots and stacked multi-track bundles (max 2 slots).
+ */
+export function computeScheduledLineTopPercent(
+  item: Pick<
+    ScheduledKaraokeLine,
+    | 'isBreak'
+    | 'slotIndex'
+    | 'totalSlots'
+    | 'layoutMode'
+    | 'sectionIndex'
+    | 'sectionCount'
+    | 'sectionScales'
+    | 'subRowIndex'
+    | 'subRowCount'
+    | 'subRowScales'
+  >
+): number {
+  if (item.isBreak) return 50;
+  const totalSlots = Math.max(1, item.totalSlots);
+  const slotIdx = Math.max(0, Math.min(totalSlots - 1, item.slotIndex));
+
+  // Sectioned layout (e.g. Top = Japanese, Middle = Romaji, Bottom = Tagalog)
+  if (item.layoutMode === 'sections' && (item.sectionCount ?? 1) >= 2) {
+    const secCount = item.sectionCount!;
+    const secIdx = Math.max(0, Math.min(secCount - 1, item.sectionIndex ?? 0));
+
+    let bandTop: number;
+    let bandBottom: number;
+
+    if (secCount === 2) {
+      bandTop = secIdx === 0 ? 4 : 56;
+      bandBottom = secIdx === 0 ? 44 : 96;
+    } else {
+      const gap = 7;
+      const startTop = 2;
+      const totalUsable = 94 - startTop - (secCount - 1) * gap;
+      const scales =
+        item.sectionScales && item.sectionScales.length === secCount
+          ? item.sectionScales.map((s) => Math.max(0.5, s))
+          : Array.from({ length: secCount }, () => 1);
+      const totalScale = scales.reduce((acc, v) => acc + v, 0) || secCount;
+      let cursor = startTop;
+      for (let i = 0; i < secIdx; i++) {
+        cursor += (scales[i] / totalScale) * totalUsable + gap;
+      }
+      bandTop = cursor;
+      bandBottom = cursor + (scales[secIdx] / totalScale) * totalUsable;
+    }
+
+    if (totalSlots <= 1) {
+      return bandTop + 0.5 * (bandBottom - bandTop);
+    }
+    if (totalSlots === 2) {
+      return bandTop + (slotIdx === 0 ? 0.27 : 0.73) * (bandBottom - bandTop);
+    }
+    return bandTop + ((slotIdx + 0.5) / totalSlots) * (bandBottom - bandTop);
+  }
+
+  const subRowCount = item.subRowCount ?? 1;
+
+  if (subRowCount <= 1) {
+    return ((slotIdx + 0.5) / totalSlots) * 100;
+  }
+
+  const subRowIdx = Math.max(0, Math.min(subRowCount - 1, item.subRowIndex ?? 0));
+  const bandTop = totalSlots <= 1 ? 12 : slotIdx === 0 ? 4 : 56;
+  const bandBottom = totalSlots <= 1 ? 88 : slotIdx === 0 ? 44 : 96;
+  const scales =
+    item.subRowScales && item.subRowScales.length === subRowCount
+      ? item.subRowScales.map((s) => Math.max(0.4, s))
+      : Array.from({ length: subRowCount }, () => 1);
+  const totalScale = scales.reduce((acc, v) => acc + v, 0) || subRowCount;
+  let before = 0;
+  for (let i = 0; i < subRowIdx; i++) {
+    before += scales[i];
+  }
+  const relCenter = (before + scales[subRowIdx] * 0.5) / totalScale;
+  return bandTop + relCenter * (bandBottom - bandTop);
+}
+
+function cloneAndAssignFrames(lines: AlignedLyricLine[], maxPerFrame: number): AlignedLyricLine[] {
+  const maxLines = Math.max(1, Math.round(maxPerFrame));
+  let currentFrame = 0;
+  let countInFrame = 0;
+  return lines.map((line, i) => {
+    if (i > 0 && (line.stanzaBreakBefore || countInFrame >= maxLines)) {
+      currentFrame++;
+      countInFrame = 0;
+    }
+    countInFrame++;
+    return {
+      ...line,
+      frameIndex: currentFrame,
+    };
+  });
+}
+
+function buildUnionTimelineLayout(
+  activeLines: AlignedLyricLine[],
+  durationSec: number,
+  title: string,
+  artist: string
+): {
+  groups: FrameGroup[];
+  introCard: TitleCardWindow | null;
+  outroCard: TitleCardWindow | null;
+  breakScheduled: ScheduledKaraokeLine[];
+} {
+  const sorted = [...activeLines].sort((a, b) => a.startSec - b.startSec);
+  if (sorted.length === 0) {
+    return { groups: [], introCard: null, outroCard: null, breakScheduled: [] };
+  }
+
+  // Merge overlapping/adjacent lines (gap < BREAK_GAP_THRESHOLD_SEC) into activity spans for Break/Intro/Outro detection
+  const spans: FrameGroup[] = [];
+  let curLines: AlignedLyricLine[] = [sorted[0]];
+  let curStart = sorted[0].startSec;
+  let curEnd = sorted[0].endSec;
+
+  for (let i = 1; i < sorted.length; i++) {
+    const ln = sorted[i];
+    if (ln.startSec - curEnd >= BREAK_GAP_THRESHOLD_SEC) {
+      spans.push({
+        frameIndex: spans.length,
+        lines: curLines,
+        startSec: curStart,
+        endSec: curEnd,
+        displayStartSec: Math.max(0, curStart - INCOMING_LEAD_IN_SEC),
+        displayEndSec: curEnd + 2.0,
+      });
+      curLines = [ln];
+      curStart = ln.startSec;
+      curEnd = ln.endSec;
+    } else {
+      curLines.push(ln);
+      curEnd = Math.max(curEnd, ln.endSec);
+    }
+  }
+  spans.push({
+    frameIndex: spans.length,
+    lines: curLines,
+    startSec: curStart,
+    endSec: curEnd,
+    displayStartSec: Math.max(0, curStart - INCOMING_LEAD_IN_SEC),
+    displayEndSec: curEnd + 2.0,
+  });
+
+  const hasMetadata = Boolean(title.trim() || artist.trim());
+  let introCard: TitleCardWindow | null = null;
+  const firstDisplayStart = spans[0]?.displayStartSec ?? 4.0;
+  if (hasMetadata && firstDisplayStart >= 1.2) {
+    const introEnd = Number(Math.max(1.0, Math.min(firstDisplayStart - 0.4, 11.0)).toFixed(3));
+    if (introEnd > 0.6) {
+      introCard = { startSec: 0, endSec: introEnd, fadeInSec: 0, fadeOutSec: 0.35 };
+    }
+  }
+
+  const finalGroups: FrameGroup[] = [];
+  const breakScheduled: ScheduledKaraokeLine[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    const cur = spans[i];
+    finalGroups.push(cur);
+    if (i < spans.length - 1) {
+      const next = spans[i + 1];
+      const breakStart = Number((cur.displayEndSec + 0.35).toFixed(3));
+      const breakEnd = Number((next.displayStartSec - 0.35).toFixed(3));
+      if (breakEnd - breakStart >= 2.0) {
+        const bLine = createBreakLine(breakScheduled.length, breakStart, breakEnd);
+        finalGroups.push({
+          frameIndex: bLine.frameIndex,
+          lines: [bLine],
+          startSec: bLine.startSec,
+          endSec: bLine.endSec,
+          displayStartSec: breakStart,
+          displayEndSec: breakEnd,
+          isBreak: true,
+        });
+        breakScheduled.push({
+          id: `break-${breakScheduled.length}-${bLine.id}`,
+          line: bLine,
+          slotIndex: 0,
+          actualCount: 1,
+          totalSlots: 1,
+          displayStartSec: breakStart,
+          displayEndSec: breakEnd,
+          fadeInSec: DEFAULT_FADE_IN_SEC,
+          fadeOutSec: DEFAULT_FADE_OUT_SEC,
+          isBreak: true,
+        });
+      }
+    }
+  }
+
+  let outroCard: TitleCardWindow | null = null;
+  const lastSpan = spans[spans.length - 1];
+  if (hasMetadata && lastSpan && durationSec - lastSpan.displayEndSec >= 2.5) {
+    const outroStart = Number((lastSpan.displayEndSec + 0.5).toFixed(3));
+    const minOutroEnd = Math.max(outroStart + 1.8, lastSpan.endSec + 3.0);
+    const reservedTailEnd = durationSec - 3.1;
+    const rawOutroEnd =
+      reservedTailEnd >= minOutroEnd
+        ? reservedTailEnd
+        : Math.max(outroStart + 1.5, durationSec - 0.3);
+    const outroEnd = Number(Math.min(durationSec - 0.2, rawOutroEnd).toFixed(3));
+    if (outroEnd > outroStart + 1.0) {
+      outroCard = { startSec: outroStart, endSec: outroEnd, fadeInSec: 0.35, fadeOutSec: 0.4 };
+    }
+  }
+
+  return { groups: finalGroups, introCard, outroCard, breakScheduled };
+}
+
+/**
+ * Multi-track presentation timeline (1 to 3 lyrics tracks):
+ * - Single track: delegates cleanly to buildKaraokePresentationTimeline (1–8 lines/frame).
+ * - Multi-track (2–3 tracks): caps lines/frame to max 2, synchronizes paired tracks into
+ *   identical slot windows (simultaneous sweep + simultaneous replacement), and schedules
+ *   independent duet tracks into non-overlapping slots (overlapping parts render side-by-side in Slot 0 & Slot 1).
+ */
+export function buildMultiTrackPresentationTimeline(params: {
+  tracks: PresentationTrackInput[];
+  durationSec: number;
+  linesPerFrame: number;
+  multiTrackLayout?: 'sections' | 'grouped';
+  title?: string;
+  artist?: string;
+}): KaraokePresentationTimeline {
+  const {
+    tracks,
+    durationSec,
+    linesPerFrame,
+    multiTrackLayout = 'sections',
+    title = '',
+    artist = '',
+  } = params;
+  if (tracks.length === 0) {
+    return { groups: [], scheduledLines: [], introCard: null, outroCard: null };
+  }
+
+  const foundPrimaryIdx = tracks.findIndex((t) => t.isPrimary);
+  const primaryIdx = foundPrimaryIdx >= 0 ? foundPrimaryIdx : 0;
+  const primary = tracks[primaryIdx];
+
+  const activeOthers = tracks
+    .map((t, idx) => ({ track: t, trackIndex: idx }))
+    .filter(
+      ({ track, trackIndex }) =>
+        trackIndex !== primaryIdx &&
+        track.lines.some((l) => l.text.trim().length > 0 && l.words.length > 0)
+    );
+
+  // Fast path: 1 track or no populated secondary tracks -> exact single-track timeline
+  if (tracks.length <= 1 || activeOthers.length === 0) {
+    const single = buildKaraokePresentationTimeline({
+      lines: primary.lines,
+      durationSec,
+      linesPerFrame,
+      title,
+      artist,
+    });
+    return {
+      ...single,
+      scheduledLines: single.scheduledLines.map((item) =>
+        item.isBreak
+          ? item
+          : {
+              ...item,
+              trackId: primary.id,
+              trackIndex: primaryIdx,
+              layoutMode: multiTrackLayout,
+              sectionIndex: 0,
+              sectionCount: 1,
+              sectionScales: [primary.style.fontScale],
+              subRowIndex: 0,
+              subRowCount: 1,
+              subRowScales: [primary.style.fontScale],
+              activeColor: primary.style.activeColor,
+              fontScale: primary.style.fontScale,
+              highlightMode: primary.style.highlightMode,
+            }
+      ),
+    };
+  }
+
+  // Visual order list of all active tracks (preserves draggable tab order!)
+  const activeVisualEntries = tracks
+    .map((t, idx) => ({ track: t, trackIndex: idx }))
+    .filter(
+      ({ track, trackIndex }) =>
+        trackIndex === primaryIdx ||
+        track.lines.some((l) => l.text.trim().length > 0 && l.words.length > 0)
+    );
+  const sectionCount = activeVisualEntries.length;
+  const sectionScales = activeVisualEntries.map((e) => e.track.style.fontScale);
+  const trackIndexToSectionIdx = new Map<number, number>();
+  activeVisualEntries.forEach((e, sIdx) => trackIndexToSectionIdx.set(e.trackIndex, sIdx));
+
+  // Enforce max 2 lines/slots per frame whenever 2 or 3 tracks are active
+  const slotCapacity = Math.min(2, Math.max(1, Math.round(linesPerFrame)));
+  const independentOthers = activeOthers.filter(
+    ({ track }) => track.timingMode === 'independent'
+  );
+  const pairedOthers = activeOthers.filter(({ track }) => track.timingMode === 'paired');
+
+  // Case A: All active non-primary tracks are paired to Primary (e.g. Japanese + Romaji + Tagalog)
+  if (independentOthers.length === 0) {
+    const primaryClones = cloneAndAssignFrames(primary.lines, slotCapacity);
+    const lineIdToPrimaryIdx = new Map<string, number>();
+    primary.lines.forEach((l, idx) => lineIdToPrimaryIdx.set(l.id, idx));
+
+    const baseTl = buildKaraokePresentationTimeline({
+      lines: primaryClones,
+      durationSec,
+      linesPerFrame: slotCapacity,
+      title,
+      artist,
+    });
+
+    const scheduledLines: ScheduledKaraokeLine[] = [];
+
+    for (const item of baseTl.scheduledLines) {
+      if (item.isBreak) {
+        scheduledLines.push(item);
+        continue;
+      }
+
+      const pIdx = lineIdToPrimaryIdx.get(item.line.id) ?? -1;
+      const presentEntries: {
+        track: PresentationTrackInput;
+        trackIndex: number;
+        sectionIdx: number;
+        line: AlignedLyricLine;
+      }[] = [];
+
+      for (const entry of activeVisualEntries) {
+        const ln = entry.trackIndex === primaryIdx ? item.line : (pIdx >= 0 ? entry.track.lines[pIdx] : undefined);
+        if (ln && ln.text.trim().length > 0 && ln.words.length > 0) {
+          presentEntries.push({
+            track: entry.track,
+            trackIndex: entry.trackIndex,
+            sectionIdx: trackIndexToSectionIdx.get(entry.trackIndex) ?? 0,
+            line: ln,
+          });
+        }
+      }
+
+      const subRowCount = Math.max(1, presentEntries.length);
+      const subRowScales = presentEntries.map((e) => e.track.style.fontScale);
+
+      presentEntries.forEach((entry, subIdx) => {
+        scheduledLines.push({
+          id: `${item.id}-t${entry.trackIndex}`,
+          line: entry.line,
+          slotIndex: item.slotIndex,
+          actualCount: item.actualCount,
+          totalSlots: item.totalSlots,
+          displayStartSec: item.displayStartSec,
+          displayEndSec: item.displayEndSec,
+          fadeInSec: item.fadeInSec,
+          fadeOutSec: item.fadeOutSec,
+          trackId: entry.track.id,
+          trackIndex: entry.trackIndex,
+          layoutMode: multiTrackLayout,
+          sectionIndex: entry.sectionIdx,
+          sectionCount,
+          sectionScales,
+          subRowIndex: subIdx,
+          subRowCount,
+          subRowScales,
+          activeColor: entry.track.style.activeColor,
+          fontScale: entry.track.style.fontScale,
+          highlightMode: entry.track.style.highlightMode,
+        });
+      });
+    }
+
+    return {
+      ...baseTl,
+      scheduledLines,
+    };
+  }
+
+  // Case B: At least one Independent (Duet) track
+  interface DuetEvent {
+    id: string;
+    trackIndex: number;
+    track: PresentationTrackInput;
+    line: AlignedLyricLine;
+    pairedChildren: {
+      trackIndex: number;
+      track: PresentationTrackInput;
+      line: AlignedLyricLine;
+    }[];
+    slotIndex: number;
+    displayStartSec: number;
+    displayEndSec: number;
+  }
+
+  const events: DuetEvent[] = [];
+  primary.lines.forEach((pLine, pIdx) => {
+    if (!pLine.text.trim() || pLine.words.length === 0) return;
+    const children: DuetEvent['pairedChildren'] = [];
+    for (const ps of pairedOthers) {
+      const secLine = ps.track.lines[pIdx];
+      if (secLine && secLine.text.trim().length > 0 && secLine.words.length > 0) {
+        children.push({ trackIndex: ps.trackIndex, track: ps.track, line: secLine });
+      }
+    }
+    events.push({
+      id: `ev-${primaryIdx}-${pIdx}-${pLine.id}`,
+      trackIndex: primaryIdx,
+      track: primary,
+      line: pLine,
+      pairedChildren: children,
+      slotIndex: 0,
+      displayStartSec: pLine.startSec,
+      displayEndSec: pLine.endSec,
+    });
+  });
+
+  for (const ind of independentOthers) {
+    ind.track.lines.forEach((line, idx) => {
+      if (!line.text.trim() || line.words.length === 0) return;
+      events.push({
+        id: `ev-${ind.trackIndex}-${idx}-${line.id}`,
+        trackIndex: ind.trackIndex,
+        track: ind.track,
+        line,
+        pairedChildren: [],
+        slotIndex: 1,
+        displayStartSec: line.startSec,
+        displayEndSec: line.endSec,
+      });
+    });
+  }
+
+  events.sort((a, b) => a.line.startSec - b.line.startSec || a.trackIndex - b.trackIndex);
+
+  const hasOverlap = events.some((ev, i) => {
+    for (let j = i + 1; j < events.length; j++) {
+      const other = events[j];
+      if (other.line.startSec >= ev.line.endSec - 0.02) break;
+      if (other.trackIndex !== ev.trackIndex) return true;
+    }
+    return false;
+  });
+
+  const effectiveSlots = hasOverlap ? 2 : slotCapacity;
+
+  const slotBusyUntil = [0, 0];
+  let rollingSlot = 0;
+
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    let overlapsOther = false;
+    for (let j = 0; j < events.length; j++) {
+      if (i === j) continue;
+      const other = events[j];
+      if (
+        other.trackIndex !== ev.trackIndex &&
+        other.line.startSec < ev.line.endSec + 0.1 &&
+        ev.line.startSec < other.line.endSec + 0.1
+      ) {
+        overlapsOther = true;
+        break;
+      }
+    }
+
+    if (effectiveSlots === 1) {
+      ev.slotIndex = 0;
+    } else if (overlapsOther) {
+      ev.slotIndex = ev.trackIndex === primaryIdx ? 0 : 1;
+    } else {
+      const candidate = rollingSlot % effectiveSlots;
+      const alt = (candidate + 1) % effectiveSlots;
+      ev.slotIndex =
+        slotBusyUntil[candidate] <= ev.line.startSec - 0.15 ||
+        slotBusyUntil[candidate] <= slotBusyUntil[alt]
+          ? candidate
+          : alt;
+      rollingSlot = ev.slotIndex + 1;
+    }
+    slotBusyUntil[ev.slotIndex] = Math.max(slotBusyUntil[ev.slotIndex], ev.line.endSec);
+  }
+
+  for (let slot = 0; slot < effectiveSlots; slot++) {
+    const slotEvents = events.filter((e) => e.slotIndex === slot);
+    for (let k = 0; k < slotEvents.length; k++) {
+      const cur = slotEvents[k];
+      const prev = k > 0 ? slotEvents[k - 1] : null;
+      const next = k < slotEvents.length - 1 ? slotEvents[k + 1] : null;
+
+      const prevEnd = prev ? prev.displayEndSec : 0;
+      const idealStart = Math.max(prevEnd + 0.08, cur.line.startSec - INCOMING_LEAD_IN_SEC);
+      cur.displayStartSec = Number(Math.min(cur.line.startSec, idealStart).toFixed(3));
+
+      const nextStart = next ? next.line.startSec : Math.max(durationSec, cur.line.endSec + 2.5);
+      const gapToNext = nextStart - cur.line.endSec;
+      const hold =
+        gapToNext >= BREAK_GAP_THRESHOLD_SEC
+          ? 2.0
+          : gapToNext >= INCOMING_LEAD_IN_SEC + 0.5
+            ? Math.min(1.8, gapToNext - INCOMING_LEAD_IN_SEC - 0.12)
+            : Math.max(0.06, Math.min(0.55, gapToNext * 0.45));
+      cur.displayEndSec = Number(Math.min(nextStart - 0.08, cur.line.endSec + hold).toFixed(3));
+      if (cur.displayEndSec <= cur.line.endSec) {
+        cur.displayEndSec = Number((cur.line.endSec + 0.05).toFixed(3));
+      }
+    }
+  }
+
+  const allActiveLines = events.map((e) => e.line);
+  const unionLayout = buildUnionTimelineLayout(allActiveLines, durationSec, title, artist);
+  const scheduledLines: ScheduledKaraokeLine[] = [...unionLayout.breakScheduled];
+
+  for (const ev of events) {
+    const bundleEntries = [
+      { trackIndex: ev.trackIndex, track: ev.track, line: ev.line },
+      ...ev.pairedChildren,
+    ].sort((a, b) => a.trackIndex - b.trackIndex);
+    const subRowCount = bundleEntries.length;
+    const subRowScales = bundleEntries.map((b) => b.track.style.fontScale);
+
+    bundleEntries.forEach((b, subIdx) => {
+      scheduledLines.push({
+        id: `${ev.id}-t${b.trackIndex}`,
+        line: b.line,
+        slotIndex: ev.slotIndex,
+        actualCount: effectiveSlots,
+        totalSlots: effectiveSlots,
+        displayStartSec: ev.displayStartSec,
+        displayEndSec: ev.displayEndSec,
+        fadeInSec: DEFAULT_FADE_IN_SEC,
+        fadeOutSec: DEFAULT_FADE_OUT_SEC,
+        trackId: b.track.id,
+        trackIndex: b.trackIndex,
+        layoutMode: multiTrackLayout,
+        sectionIndex: trackIndexToSectionIdx.get(b.trackIndex) ?? 0,
+        sectionCount,
+        sectionScales,
+        subRowIndex: subIdx,
+        subRowCount,
+        subRowScales,
+        activeColor: b.track.style.activeColor,
+        fontScale: b.track.style.fontScale,
+        highlightMode: b.track.style.highlightMode,
+      });
+    });
+  }
+
+  scheduledLines.sort((a, b) => a.displayStartSec - b.displayStartSec || a.slotIndex - b.slotIndex);
+
+  return {
+    groups: unionLayout.groups,
+    scheduledLines,
+    introCard: unionLayout.introCard,
+    outroCard: unionLayout.outroCard,
+  };
+}
+
 export interface BackgroundOpacityRamp {
   startSec: number;
   endSec: number;
@@ -547,6 +1136,7 @@ export function generateAssSubtitle(params: {
   title: string;
   artist: string;
   lines: AlignedLyricLine[];
+  tracks?: PresentationTrackInput[];
   options: KaraokeVisualOptions;
   durationSec: number;
   quality?: '720p' | '1080p';
@@ -556,6 +1146,7 @@ export function generateAssSubtitle(params: {
     title,
     artist,
     lines,
+    tracks,
     options,
     durationSec,
     quality = '1080p',
@@ -578,8 +1169,17 @@ export function generateAssSubtitle(params: {
   const marginL = Math.max(20, Math.round(options.boxLeft * playResX));
   const marginR = Math.max(20, Math.round((1 - (options.boxLeft + options.boxWidth)) * playResX));
 
+  const track0Style = tracks?.[0]?.style;
+  const track0PrimaryAss = track0Style ? hexToAssColor(track0Style.activeColor, '00') : primaryAss;
+  const track0SizePx = track0Style
+    ? Math.max(14, Math.round(fontSizePx * track0Style.fontScale))
+    : fontSizePx;
+  const track0OutlinePx = options.outline
+    ? Number((Math.max(2.0, track0SizePx * 0.075)).toFixed(1))
+    : 0;
+
   const styles: string[] = [
-    `Style: Karaoke,Helvetica Neue,${fontSizePx},${primaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${outlinePx},0,5,${marginL},${marginR},20,1`,
+    `Style: Karaoke,Helvetica Neue,${track0SizePx},${track0PrimaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${track0OutlinePx},0,5,${marginL},${marginR},20,1`,
     `Style: TitleCard,Helvetica Neue,${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
     `Style: ArtistCard,Helvetica Neue,${Math.round(fontSizePx * 0.78)},${primaryAss},${primaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${Math.max(0, Number((outlinePx * 0.8).toFixed(1)))},0,5,60,60,20,1`,
     `Style: IntroStaff,Helvetica Neue,20,&H1CFFF6EB,&H1CFFF6EB,${hexToAssColor(options.outlineColor, '40')},&H80000000,0,0,0,0,100,100,0,0,1,1.8,0,7,0,0,0,1`,
@@ -587,6 +1187,20 @@ export function generateAssSubtitle(params: {
     `Style: IntroBrand,Snell Roundhand,${Math.round(fontSizePx * 2.15)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,-1,0,0,0,100,100,1.5,0,1,${Math.max(2.0, Number((outlinePx * 0.65).toFixed(1)))},0,5,40,40,20,1`,
     `Style: CreditWatermark,Helvetica Neue,${Math.max(18, Math.round(fontSizePx * 0.56))},&H80FFFFFF,&H80FFFFFF,&HC0000000,&HC0000000,0,0,0,0,100,100,0,0,1,1.0,1,5,40,40,20,1`,
   ];
+
+  if (tracks && tracks.length > 1) {
+    for (let tIdx = 1; tIdx < tracks.length; tIdx++) {
+      const tr = tracks[tIdx];
+      const trPrimary = hexToAssColor(tr.style.activeColor, '00');
+      const trSizePx = Math.max(14, Math.round(fontSizePx * tr.style.fontScale));
+      const trOutlinePx = options.outline
+        ? Number((Math.max(1.8, trSizePx * 0.075)).toFixed(1))
+        : 0;
+      styles.push(
+        `Style: Karaoke${tIdx},Helvetica Neue,${trSizePx},${trPrimary},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${trOutlinePx},0,5,${marginL},${marginR},20,1`
+      );
+    }
+  }
 
   if (hasBackgroundImage) {
     styles.push(
@@ -611,13 +1225,23 @@ export function generateAssSubtitle(params: {
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
 
-  const timeline = buildKaraokePresentationTimeline({
-    lines,
-    durationSec,
-    linesPerFrame: options.linesPerFrame,
-    title,
-    artist,
-  });
+  const timeline =
+    tracks && tracks.length > 1
+      ? buildMultiTrackPresentationTimeline({
+          tracks,
+          durationSec,
+          linesPerFrame: options.linesPerFrame,
+          multiTrackLayout: options.multiTrackLayout ?? 'sections',
+          title,
+          artist,
+        })
+      : buildKaraokePresentationTimeline({
+          lines,
+          durationSec,
+          linesPerFrame: options.linesPerFrame,
+          title,
+          artist,
+        });
 
   const fgLayer = hasBackgroundImage ? 1 : 0;
 
@@ -733,33 +1357,60 @@ export function generateAssSubtitle(params: {
   const boxHeightPx = options.boxHeight * playResY;
 
   for (const item of timeline.scheduledLines) {
-    // Use fixed slot grid (0..totalSlots-1) for lyric lines so Slot 0 is always at the exact same Y coordinate
-    // across 2-line, 3-line, and 4-line stanzas and never collides with Slot 1 during lookahead.
-    const normalizedSlot = item.isBreak ? 0.5 : (item.slotIndex + 0.5) / item.totalSlots;
-    const lineY = Math.round(boxTopPx + normalizedSlot * boxHeightPx);
+    const topPct = computeScheduledLineTopPercent(item);
+    const lineY = Math.round(boxTopPx + (topPct / 100) * boxHeightPx);
     const fadeInMs = Math.round(item.fadeInSec * 1000);
     const fadeOutMs = Math.round(item.fadeOutSec * 1000);
+    const styleName =
+      !item.isBreak && item.trackIndex && item.trackIndex > 0
+        ? `Karaoke${item.trackIndex}`
+        : 'Karaoke';
+    const mode = item.highlightMode ?? 'sweep';
 
-    let cursorSec = item.displayStartSec;
     const chunks: string[] = [
       `{${BS}an5${BS}pos(${boxCenterX},${lineY})${BS}fad(${fadeInMs},${fadeOutMs})}`,
     ];
 
-    item.line.words.forEach((word, wIdx) => {
-      const gapSec = word.startSec - cursorSec;
-      if (gapSec > 0.01) {
-        const gapCs = Math.max(1, Math.round(gapSec * 100));
-        chunks.push(`{${BS}k${gapCs}}`);
-        cursorSec += gapCs / 100;
+    if (mode === 'static' && !item.isBreak) {
+      const joined = item.line.words
+        .map(
+          (w, wIdx) =>
+            `${escapeAssText(w.text)}${wIdx < item.line.words.length - 1 && w.spaceAfter !== false ? ' ' : ''}`
+        )
+        .join('');
+      chunks.push(`{${BS}1c${secondaryAss}}${joined}`);
+    } else if (mode === 'line' && !item.isBreak) {
+      const leadSec = Math.max(0, item.line.startSec - item.displayStartSec);
+      const leadCs = Math.max(0, Math.round(leadSec * 100));
+      const joined = item.line.words
+        .map(
+          (w, wIdx) =>
+            `${escapeAssText(w.text)}${wIdx < item.line.words.length - 1 && w.spaceAfter !== false ? ' ' : ''}`
+        )
+        .join('');
+      if (leadCs > 0) {
+        chunks.push(`{${BS}k${leadCs}}`);
       }
-      const durCs = Math.max(1, Math.round((word.endSec - Math.max(cursorSec, word.startSec)) * 100));
-      const suffix = wIdx < item.line.words.length - 1 ? ' ' : '';
-      chunks.push(`{${BS}kf${durCs}}${escapeAssText(word.text)}${suffix}`);
-      cursorSec = word.endSec;
-    });
+      chunks.push(`{${BS}k1}${joined}`);
+    } else {
+      let cursorSec = item.displayStartSec;
+      item.line.words.forEach((word, wIdx) => {
+        const gapSec = word.startSec - cursorSec;
+        if (gapSec > 0.01) {
+          const gapCs = Math.max(1, Math.round(gapSec * 100));
+          chunks.push(`{${BS}k${gapCs}}`);
+          cursorSec += gapCs / 100;
+        }
+        const durCs = Math.max(1, Math.round((word.endSec - Math.max(cursorSec, word.startSec)) * 100));
+        const suffix =
+          wIdx < item.line.words.length - 1 && word.spaceAfter !== false ? ' ' : '';
+        chunks.push(`{${BS}kf${durCs}}${escapeAssText(word.text)}${suffix}`);
+        cursorSec = word.endSec;
+      });
+    }
 
     out.push(
-      `Dialogue: ${fgLayer},${formatAssTimestamp(item.displayStartSec)},${formatAssTimestamp(item.displayEndSec)},Karaoke,,${marginL},${marginR},0,,${chunks.join('')}`
+      `Dialogue: ${fgLayer},${formatAssTimestamp(item.displayStartSec)},${formatAssTimestamp(item.displayEndSec)},${styleName},,${marginL},${marginR},0,,${chunks.join('')}`
     );
   }
 
@@ -794,8 +1445,9 @@ export function generateEnhancedLrc(params: {
   title: string;
   artist: string;
   lines: AlignedLyricLine[];
+  tracks?: PresentationTrackInput[];
 }): string {
-  const { title, artist, lines } = params;
+  const { title, artist, lines, tracks } = params;
   const out: string[] = [
     `[ti:${title || 'Untitled'}]`,
     `[ar:${artist || 'Unknown Artist'}]`,
@@ -803,14 +1455,49 @@ export function generateEnhancedLrc(params: {
     '',
   ];
 
+  const hasMulti =
+    tracks &&
+    tracks.length > 1 &&
+    tracks.slice(1).some((t) => t.lines.some((l) => l.text.trim().length > 0 && l.words.length > 0));
+
+  if (hasMulti && tracks) {
+    const entries: { trackIndex: number; line: AlignedLyricLine }[] = [];
+    tracks.forEach((tr, tIdx) => {
+      tr.lines.forEach((ln) => {
+        if (ln.text.trim() && ln.words.length > 0) {
+          entries.push({ trackIndex: tIdx, line: ln });
+        }
+      });
+    });
+    entries.sort((a, b) => a.line.startSec - b.line.startSec || a.trackIndex - b.trackIndex);
+
+    for (const { line } of entries) {
+      if (line.stanzaBreakBefore) {
+        out.push('');
+      }
+      const lineTag = `[${formatLrcTimestamp(line.startSec)}]`;
+      const wordTags = line.words
+        .map((w, wIdx) => {
+          const space = wIdx < line.words.length - 1 && w.spaceAfter !== false ? ' ' : '';
+          return `<${formatLrcTimestamp(w.startSec)}>${w.text}${space}`;
+        })
+        .join('');
+      out.push(`${lineTag}${wordTags}`);
+    }
+    return out.join(LF) + LF;
+  }
+
   for (const line of lines) {
     if (line.stanzaBreakBefore) {
       out.push('');
     }
     const lineTag = `[${formatLrcTimestamp(line.startSec)}]`;
     const wordTags = line.words
-      .map((w) => `<${formatLrcTimestamp(w.startSec)}>${w.text}`)
-      .join(' ');
+      .map((w, wIdx) => {
+        const space = wIdx < line.words.length - 1 && w.spaceAfter !== false ? ' ' : '';
+        return `<${formatLrcTimestamp(w.startSec)}>${w.text}${space}`;
+      })
+      .join('');
     out.push(`${lineTag}${wordTags}`);
   }
 
@@ -827,6 +1514,18 @@ export function triggerBrowserDownload(filename: string, content: string | Blob,
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export interface SerializedLyricsTrack {
+  id: string;
+  name: string;
+  isPrimary?: boolean;
+  timingMode: TrackTimingMode;
+  rawLyrics: string;
+  vocalFileName?: string;
+  vocalFilePath?: string;
+  style?: Partial<TrackVisualStyle>;
+  lines: AlignedLyricLine[];
 }
 
 export interface KaraoCraftProjectData {
@@ -854,6 +1553,27 @@ export interface KaraoCraftProjectData {
   duration?: number;
   options?: Partial<KaraokeVisualOptions>;
   lines: AlignedLyricLine[];
+  tracks?: SerializedLyricsTrack[];
+}
+
+function validateLineArray(arr: unknown[], allowEmpty = false) {
+  if (!allowEmpty && arr.length === 0) {
+    throw new Error('Invalid KaraoCraft project file: lyric lines array cannot be empty.');
+  }
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') {
+      throw new Error('Invalid KaraoCraft project file: malformed lyric line entry.');
+    }
+    const line = item as Record<string, unknown>;
+    if (
+      typeof line.text !== 'string' ||
+      typeof line.startSec !== 'number' ||
+      typeof line.endSec !== 'number' ||
+      !Array.isArray(line.words)
+    ) {
+      throw new Error('Invalid KaraoCraft project file: lyric lines are missing timing or word data.');
+    }
+  }
 }
 
 export function parseAndValidateProjectJson(rawText: string): KaraoCraftProjectData {
@@ -881,18 +1601,21 @@ export function parseAndValidateProjectJson(rawText: string): KaraoCraftProjectD
     );
   }
 
-  for (const item of data.lines as unknown[]) {
-    if (!item || typeof item !== 'object') {
-      throw new Error('Invalid KaraoCraft project file: malformed lyric line entry.');
+  validateLineArray(data.lines as unknown[], false);
+
+  if (data.tracks !== undefined) {
+    if (!Array.isArray(data.tracks) || data.tracks.length === 0 || data.tracks.length > 3) {
+      throw new Error('Invalid KaraoCraft project file: tracks must be an array of 1 to 3 tracks.');
     }
-    const line = item as Record<string, unknown>;
-    if (
-      typeof line.text !== 'string' ||
-      typeof line.startSec !== 'number' ||
-      typeof line.endSec !== 'number' ||
-      !Array.isArray(line.words)
-    ) {
-      throw new Error('Invalid KaraoCraft project file: lyric lines are missing timing or word data.');
+    for (const tr of data.tracks as unknown[]) {
+      if (!tr || typeof tr !== 'object') {
+        throw new Error('Invalid KaraoCraft project file: malformed track entry.');
+      }
+      const track = tr as Record<string, unknown>;
+      if (typeof track.rawLyrics !== 'string' || !Array.isArray(track.lines)) {
+        throw new Error('Invalid KaraoCraft project file: track is missing rawLyrics or lines.');
+      }
+      validateLineArray(track.lines as unknown[], true);
     }
   }
 

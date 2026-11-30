@@ -1,13 +1,69 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useProjectStore } from '../stores/projectStore';
-import { Play, Pause, Minus, Plus, Undo2, Hand } from '@lucide/vue';
+import { audioEngine } from '../services/audioEngine';
+import { Play, Pause, Minus, Plus, Undo2, Hand, Mic, Headphones } from '@lucide/vue';
 
 const props = defineProps<{
   mode: 'line' | 'word';
 }>();
 
 const project = useProjectStore();
+
+const activeTimingTrack = computed(
+  () => project.tracks[project.activeTimingTrackIndex] ?? project.tracks[0]
+);
+const activeLines = computed(() => activeTimingTrack.value.lines);
+const activePeaks = computed(
+  () => activeTimingTrack.value.waveformPeaks ?? project.primaryTrack.waveformPeaks ?? null
+);
+const activePeaksPerSecond = computed(() =>
+  activeTimingTrack.value.waveformPeaks
+    ? activeTimingTrack.value.peaksPerSecond
+    : (project.primaryTrack.peaksPerSecond ?? 120)
+);
+const hasExtraVocals = computed(() =>
+  project.tracks.some((t) => !t.isPrimary && Boolean(t.vocalFile))
+);
+
+function syncAudioMonitor() {
+  if (project.tracks.length <= 1 || project.monitorAllVocalsInTimings) {
+    audioEngine.setVocalMonitorTrack(null);
+  } else {
+    audioEngine.setVocalMonitorTrack(activeTimingTrack.value.id);
+  }
+}
+
+function selectTimingTrack(idx: number) {
+  project.activeTimingTrackIndex = idx;
+  const tr = project.tracks[idx];
+  if (tr) {
+    if (project.selectedLineIndex >= tr.lines.length) {
+      project.selectedLineIndex = Math.max(0, tr.lines.length - 1);
+    }
+    const selLine = tr.lines[project.selectedLineIndex];
+    project.selectedWordId = selLine?.words[0]?.id ?? null;
+  }
+  syncAudioMonitor();
+  nextTick(() => drawWaveform());
+}
+
+function getPairedSubLines(lineIdx: number): { name: string; color: string; text: string }[] {
+  if (!activeTimingTrack.value.isPrimary || project.tracks.length <= 1) return [];
+  const out: { name: string; color: string; text: string }[] = [];
+  for (const tr of project.tracks) {
+    if (tr.isPrimary || tr.timingMode !== 'paired') continue;
+    const ln = tr.lines[lineIdx];
+    if (ln && ln.text.trim()) {
+      out.push({
+        name: tr.name,
+        color: tr.style.activeColor,
+        text: ln.text,
+      });
+    }
+  }
+  return out;
+}
 
 const lyricScrollRef = ref<HTMLDivElement | null>(null);
 const timelineWrapRef = ref<HTMLDivElement | null>(null);
@@ -53,27 +109,30 @@ function clampViewStart(sec: number): number {
   return Math.max(0, Math.min(maxViewStartSec.value, sec));
 }
 
-// Flatten items for current mode
+// Flatten items for current mode & active timing track
 const allItems = computed<TimelineItem[]>(() => {
   const t = project.currentTime;
+  const list = activeLines.value;
   if (props.mode === 'line') {
-    return project.lines.map((line, lIdx) => ({
-      key: line.id,
-      label: line.text,
-      lineIdx: lIdx,
-      wordIdx: -1,
-      startSec: line.startSec,
-      endSec: line.endSec,
-      isSelected: project.selectedLineIndex === lIdx,
-      isPlayingNow: t >= line.startSec && t <= line.endSec,
-    }));
+    return list
+      .map((line, lIdx) => ({
+        key: `${activeTimingTrack.value.id}-${line.id}`,
+        label: line.text,
+        lineIdx: lIdx,
+        wordIdx: -1,
+        startSec: line.startSec,
+        endSec: line.endSec,
+        isSelected: project.selectedLineIndex === lIdx,
+        isPlayingNow: t >= line.startSec && t <= line.endSec,
+      }))
+      .filter((it) => it.label.trim().length > 0);
   }
 
   const out: TimelineItem[] = [];
-  project.lines.forEach((line, lIdx) => {
+  list.forEach((line, lIdx) => {
     line.words.forEach((word, wIdx) => {
       out.push({
-        key: word.id,
+        key: `${activeTimingTrack.value.id}-${word.id}`,
         label: word.text,
         lineIdx: lIdx,
         wordIdx: wIdx,
@@ -120,12 +179,20 @@ watch(
   (newMode) => {
     const anchorTime = project.currentTime > 0.1
       ? project.currentTime
-      : project.lines[project.selectedLineIndex]?.startSec ?? 0;
+      : activeLines.value[project.selectedLineIndex]?.startSec ?? 0;
     pixelsPerSec.value = newMode === 'line' ? 95 : 195;
     nextTick(() => {
       centerViewportAround(anchorTime);
       drawWaveform();
     });
+  }
+);
+
+watch(
+  () => [project.activeTimingTrackIndex, project.monitorAllVocalsInTimings],
+  () => {
+    syncAudioMonitor();
+    nextTick(() => drawWaveform());
   }
 );
 
@@ -148,7 +215,7 @@ watch(
   }
 );
 
-watch([viewStartSec, pixelsPerSec, viewportWidth, () => project.lines, () => project.waveformPeaks], () => {
+watch([viewStartSec, pixelsPerSec, viewportWidth, activeLines, activePeaks], () => {
   drawWaveform();
 }, { deep: true });
 
@@ -169,7 +236,7 @@ function scrollLyricRowIntoView(lineIdx: number) {
 
 function selectLineFromList(lineIdx: number) {
   project.selectedLineIndex = lineIdx;
-  const line = project.lines[lineIdx];
+  const line = activeLines.value[lineIdx];
   if (!line) return;
   if (line.words[0]) {
     project.selectedWordId = line.words[0].id;
@@ -180,7 +247,7 @@ function selectLineFromList(lineIdx: number) {
 
 function selectWordFromList(lineIdx: number, wordIdx: number) {
   project.selectedLineIndex = lineIdx;
-  const word = project.lines[lineIdx]?.words[wordIdx];
+  const word = activeLines.value[lineIdx]?.words[wordIdx];
   if (!word) return;
   project.selectedWordId = word.id;
   project.seekAudio(word.startSec);
@@ -205,7 +272,7 @@ function startItemDrag(
 
   project.selectedLineIndex = item.lineIdx;
   if (item.wordIdx >= 0) {
-    project.selectedWordId = item.key;
+    project.selectedWordId = activeLines.value[item.lineIdx]?.words[item.wordIdx]?.id ?? null;
   }
 
   project.pushUndoSnapshot();
@@ -237,12 +304,12 @@ function startItemDrag(
     }
 
     if (props.mode === 'line') {
-      project.updateLineTiming(item.lineIdx, nextS, nextE);
-      const updated = project.lines[item.lineIdx];
+      project.updateLineTiming(item.lineIdx, nextS, nextE, project.activeTimingTrackIndex);
+      const updated = activeLines.value[item.lineIdx];
       if (updated) updateReadout(updated.startSec, updated.endSec);
     } else {
-      project.updateWordTiming(item.lineIdx, item.wordIdx, nextS, nextE);
-      const updated = project.lines[item.lineIdx]?.words[item.wordIdx];
+      project.updateWordTiming(item.lineIdx, item.wordIdx, nextS, nextE, project.activeTimingTrackIndex);
+      const updated = activeLines.value[item.lineIdx]?.words[item.wordIdx];
       if (updated) updateReadout(updated.startSec, updated.endSec);
     }
   };
@@ -410,8 +477,8 @@ function drawWaveform() {
   ctx.stroke();
 
   // 4. Real Vocal Stem Waveform in crisp ocean blue (#1f82c4)
-  const peaks = project.waveformPeaks;
-  const pps = project.peaksPerSecond || 120;
+  const peaks = activePeaks.value;
+  const pps = activePeaksPerSecond.value || 120;
 
   if (peaks && peaks.length > 0) {
     const totalBuckets = peaks.length / 2;
@@ -478,7 +545,7 @@ function drawWaveform() {
 
 function isFirstLineOfFrame(lineIdx: number): boolean {
   if (lineIdx === 0) return true;
-  return project.lines[lineIdx].frameIndex !== project.lines[lineIdx - 1].frameIndex;
+  return activeLines.value[lineIdx].frameIndex !== activeLines.value[lineIdx - 1].frameIndex;
 }
 
 // Keyboard Shortcuts (Space = Play/Pause, Cmd+Z = Undo, T = Tap Sync in Line Mode)
@@ -520,8 +587,9 @@ onMounted(() => {
       resizeObserver.observe(timelineWrapRef.value);
     }
   }
-  const initialTarget = project.lines[project.selectedLineIndex]?.startSec ?? 0;
+  const initialTarget = activeLines.value[project.selectedLineIndex]?.startSec ?? 0;
   centerViewportAround(initialTarget);
+  syncAudioMonitor();
   drawWaveform();
   window.addEventListener('keydown', onKeyDown);
 });
@@ -529,21 +597,91 @@ onMounted(() => {
 onUnmounted(() => {
   resizeObserver?.disconnect();
   window.removeEventListener('keydown', onKeyDown);
+  audioEngine.setVocalMonitorTrack(null);
 });
 </script>
 
 <template>
   <div class="h-full flex flex-col bg-white px-6 py-4 gap-3.5 overflow-hidden select-none">
+    <!-- MULTI-LYRICS TRACK SWITCHER BAR (visible when 2 or 3 tabs exist) -->
+    <div
+      v-if="project.tracks.length > 1"
+      class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+    >
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button
+          v-for="(tr, idx) in project.tracks"
+          :key="`timing-tab-${tr.id}`"
+          type="button"
+          @click="selectTimingTrack(idx)"
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer"
+          :class="
+            project.activeTimingTrackIndex === idx
+              ? 'bg-white text-slate-900 border-slate-300 shadow-2xs ring-1 ring-slate-200'
+              : 'bg-transparent text-slate-600 border-transparent hover:bg-slate-200/60 hover:text-slate-900'
+          "
+        >
+          <span
+            class="w-2.5 h-2.5 rounded-full shrink-0"
+            :style="{ backgroundColor: tr.style.activeColor }"
+          ></span>
+          <span>{{ tr.name }}</span>
+          <Mic
+            v-if="tr.vocalFile"
+            class="w-3 h-3 text-emerald-600 shrink-0"
+            :title="`Dedicated vocal: ${tr.vocalFileName}`"
+          />
+          <span
+            v-if="tr.isPrimary"
+            class="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200"
+          >
+            Main
+          </span>
+          <span
+            v-else
+            class="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-200/75 text-slate-700"
+          >
+            {{ tr.timingMode === 'paired' ? 'Paired' : 'Duet' }}
+          </span>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span
+          v-if="activeTimingTrack.vocalFileName"
+          class="text-[11px] font-mono text-slate-500 truncate max-w-[200px]"
+          :title="activeTimingTrack.vocalFileName"
+        >
+          {{ activeTimingTrack.vocalFileName }}
+        </span>
+        <button
+          v-if="hasExtraVocals"
+          type="button"
+          @click="project.monitorAllVocalsInTimings = !project.monitorAllVocalsInTimings"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer"
+          :class="
+            project.monitorAllVocalsInTimings
+              ? 'bg-brand-purple text-white border-brand-purple shadow-2xs'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          "
+          title="Hear all vocal stems mixed together while editing timings"
+        >
+          <Headphones class="w-3.5 h-3.5" />
+          <span>Hear All Vocals</span>
+        </button>
+      </div>
+    </div>
+
     <!-- TOP HALF: Centered Scrollable Lyric List (Slides 6 & 7) -->
     <div
       ref="lyricScrollRef"
       class="flex-1 min-h-[190px] overflow-y-auto border border-slate-300 rounded-xl bg-white px-5 py-3 shadow-2xs"
     >
-      <div v-if="project.lines.length === 0" class="h-full flex items-center justify-center text-lg text-slate-400">
-        No lyrics synced yet. Paste lyrics on Basics and click Apply & Re-Sync.
+      <div v-if="activeLines.length === 0" class="h-full flex items-center justify-center text-lg text-slate-400">
+        No lyrics synced yet for {{ activeTimingTrack.name }}. Paste lyrics on Basics and click Apply &amp; Re-Sync.
       </div>
 
-      <template v-for="(line, lIdx) in project.lines" :key="line.id">
+      <template v-for="(line, lIdx) in activeLines" :key="`${activeTimingTrack.id}-${line.id}`">
         <!-- Blank Stanza Separator Row (matches Croonify's empty rule row between stanzas!) -->
         <div
           v-if="line.stanzaBreakBefore"
@@ -574,21 +712,41 @@ onUnmounted(() => {
             </span>
           </div>
 
-          <!-- LINE TIMINGS MODE TEXT -->
-          <span
-            v-if="mode === 'line'"
-            class="text-[19px] leading-snug px-3 py-0.5 rounded-md transition-colors"
-            :class="
-              project.activeLineIndexAtPlayhead === lIdx || project.selectedLineIndex === lIdx
-                ? 'bg-[#3dbeff] text-slate-950 font-semibold'
-                : 'text-slate-900 font-medium'
-            "
-          >
-            {{ line.text }}
-          </span>
+          <!-- LINE TIMINGS MODE TEXT (+ Paired Sub-lines preview when viewing Tab 0) -->
+          <div v-if="mode === 'line'" class="flex flex-col items-center gap-0.5 px-14">
+            <span
+              v-if="line.text.trim()"
+              class="text-[19px] leading-snug px-3 py-0.5 rounded-md transition-colors"
+              :class="
+                project.activeLineIndexAtPlayhead === lIdx || project.selectedLineIndex === lIdx
+                  ? 'bg-[#3dbeff] text-slate-950 font-semibold'
+                  : 'text-slate-900 font-medium'
+              "
+            >
+              {{ line.text }}
+            </span>
+            <span v-else class="text-sm italic text-slate-400 px-3 py-0.5">
+              (Silent / blank slot)
+            </span>
+
+            <div
+              v-for="sub in getPairedSubLines(lIdx)"
+              :key="`${line.id}-${sub.name}`"
+              class="inline-flex items-center gap-1.5 text-xs text-slate-500"
+            >
+              <span
+                class="w-1.5 h-1.5 rounded-full shrink-0"
+                :style="{ backgroundColor: sub.color }"
+              ></span>
+              <span>{{ sub.text }}</span>
+            </div>
+          </div>
 
           <!-- WORD TIMINGS MODE TOKENS -->
           <div v-else class="flex flex-wrap items-center justify-center gap-1.5 px-14">
+            <span v-if="line.words.length === 0" class="text-sm italic text-slate-400">
+              (Silent / blank slot)
+            </span>
             <button
               v-for="(word, wIdx) in line.words"
               :key="word.id"

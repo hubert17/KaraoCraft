@@ -1,8 +1,23 @@
+export type TrackTimingMode = 'paired' | 'independent';
+export type TrackHighlightMode = 'sweep' | 'line' | 'static';
+
+export interface TrackVisualStyle {
+  activeColor: string;
+  fontScale: number;
+  highlightMode: TrackHighlightMode;
+}
+
+export interface ParsedWordToken {
+  text: string;
+  spaceAfter: boolean;
+}
+
 export interface WordSegment {
   id: string;
   text: string;
   startSec: number;
   endSec: number;
+  spaceAfter?: boolean;
 }
 
 export interface AlignedLyricLine {
@@ -80,38 +95,92 @@ const TAB_CHAR = String.fromCharCode(9);
 const LF_CHAR = String.fromCharCode(10);
 const CR_CHAR = String.fromCharCode(13);
 
-export function splitLineIntoWords(lineText: string): string[] {
-  const tokens: string[] = [];
-  let current = '';
+const CJK_TRAILING_PUNCT = '，。！？、；：」』）】》…—,.!?:;';
+
+export function tokenizeLineWithSpacing(lineText: string): ParsedWordToken[] {
+  const tokens: ParsedWordToken[] = [];
+  // Split into whitespace-delimited chunks first so original spaces are preserved accurately
+  const chunks: { text: string; hadSpaceAfter: boolean }[] = [];
+  let curChunk = '';
 
   for (let i = 0; i < lineText.length; i++) {
     const ch = lineText[i];
-    const code = lineText.charCodeAt(i);
     if (ch === ' ' || ch === TAB_CHAR) {
-      if (current) {
-        tokens.push(current);
-        current = '';
-      }
-    } else if (isCjkOrKana(code) && !lineText.includes(' ')) {
-      // If pure unspaced CJK/Japanese line, group into natural 2-char mora chunks
-      current += ch;
-      if (current.length >= 2) {
-        tokens.push(current);
-        current = '';
+      if (curChunk) {
+        chunks.push({ text: curChunk, hadSpaceAfter: true });
+        curChunk = '';
       }
     } else {
-      current += ch;
+      curChunk += ch;
     }
   }
-  if (current) {
-    tokens.push(current);
+  if (curChunk) {
+    chunks.push({ text: curChunk, hadSpaceAfter: false });
+  }
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    const chunk = chunks[cIdx];
+    const hasFollowingChunk = cIdx < chunks.length - 1;
+    const chunkEndsWithSpace = hasFollowingChunk && chunk.hadSpaceAfter;
+    let hasCjk = false;
+    for (let i = 0; i < chunk.text.length; i++) {
+      if (isCjkOrKana(chunk.text.charCodeAt(i))) {
+        hasCjk = true;
+        break;
+      }
+    }
+
+    if (!hasCjk) {
+      tokens.push({
+        text: chunk.text,
+        spaceAfter: chunkEndsWithSpace,
+      });
+      continue;
+    }
+
+    // Mixed or pure CJK/Kana chunk: split CJK/Kana characters into individual tokens
+    // with spaceAfter=false, attaching trailing CJK/closing punctuation to the previous token.
+    const chunkTokens: ParsedWordToken[] = [];
+    let latinRun = '';
+
+    for (let i = 0; i < chunk.text.length; i++) {
+      const ch = chunk.text[i];
+      const code = chunk.text.charCodeAt(i);
+      if (isCjkOrKana(code)) {
+        if (latinRun) {
+          chunkTokens.push({ text: latinRun, spaceAfter: false });
+          latinRun = '';
+        }
+        chunkTokens.push({ text: ch, spaceAfter: false });
+      } else if (CJK_TRAILING_PUNCT.includes(ch) && chunkTokens.length > 0 && !latinRun) {
+        chunkTokens[chunkTokens.length - 1].text += ch;
+      } else {
+        latinRun += ch;
+      }
+    }
+    if (latinRun) {
+      chunkTokens.push({ text: latinRun, spaceAfter: false });
+    }
+    if (chunkTokens.length > 0 && chunkEndsWithSpace) {
+      chunkTokens[chunkTokens.length - 1].spaceAfter = true;
+    }
+    tokens.push(...chunkTokens);
+  }
+
+  if (tokens.length > 0) {
+    tokens[tokens.length - 1].spaceAfter = false;
   }
   return tokens;
+}
+
+export function splitLineIntoWords(lineText: string): string[] {
+  return tokenizeLineWithSpacing(lineText).map((t) => t.text);
 }
 
 export interface ParsedRawLine {
   text: string;
   words: string[];
+  wordTokens: ParsedWordToken[];
   stanzaBreakBefore: boolean;
   weight: number;
 }
@@ -135,7 +204,8 @@ export function parseRawLyrics(rawLyrics: string): ParsedRawLine[] {
       }
       continue;
     }
-    const words = splitLineIntoWords(trimmed);
+    const wordTokens = tokenizeLineWithSpacing(trimmed);
+    const words = wordTokens.map((t) => t.text);
     if (words.length === 0) continue;
 
     let lineWeight = 0;
@@ -146,6 +216,7 @@ export function parseRawLyrics(rawLyrics: string): ParsedRawLine[] {
     parsed.push({
       text: trimmed,
       words,
+      wordTokens,
       stanzaBreakBefore: sawBlankSinceLast,
       weight: Math.max(1, lineWeight),
     });
@@ -253,7 +324,7 @@ function detectVocalIslands(
  */
 export function distributeWordsInLine(
   lineIndex: number,
-  words: string[],
+  words: (string | ParsedWordToken)[],
   lineStart: number,
   lineEnd: number,
   rmsEnvelope: Float32Array | null,
@@ -264,32 +335,41 @@ export function distributeWordsInLine(
   const span = safeEnd - safeStart;
 
   if (words.length === 0) return [];
-  if (words.length === 1) {
+  const normalized: ParsedWordToken[] = words.map((w, idx) =>
+    typeof w === 'string'
+      ? { text: w, spaceAfter: idx < words.length - 1 }
+      : w
+  );
+
+  if (normalized.length === 1) {
     return [
       {
         id: `word-${lineIndex}-0`,
-        text: words[0],
+        text: normalized[0].text,
         startSec: Number(safeStart.toFixed(3)),
         endSec: Number(safeEnd.toFixed(3)),
+        spaceAfter: normalized[0].spaceAfter,
       },
     ];
   }
 
-  const weights = words.map((w, idx) => estimateWordWeight(w, idx === words.length - 1));
+  const weights = normalized.map((w, idx) =>
+    estimateWordWeight(w.text, idx === normalized.length - 1)
+  );
   const totalWeight = weights.reduce((acc, v) => acc + v, 0) || 1;
 
   // Compute ideal cumulative fractions [0..1]
   const boundaries: number[] = [safeStart];
   let cumulative = 0;
 
-  for (let i = 0; i < words.length - 1; i++) {
+  for (let i = 0; i < normalized.length - 1; i++) {
     cumulative += weights[i] / totalWeight;
     const expectedTime = safeStart + span * cumulative;
 
     // Snap boundary toward nearest local energy valley within ±12% of line span (max ±0.22s)
     let snappedTime = expectedTime;
     if (rmsEnvelope && rmsEnvelope.length > 0 && rmsHz > 0) {
-      const searchRadius = Math.min(0.22, (span / words.length) * 0.38);
+      const searchRadius = Math.min(0.22, (span / normalized.length) * 0.38);
       const minF = Math.max(0, Math.floor((expectedTime - searchRadius) * rmsHz));
       const maxF = Math.min(rmsEnvelope.length - 1, Math.ceil((expectedTime + searchRadius) * rmsHz));
       let bestScore = Infinity;
@@ -305,19 +385,20 @@ export function distributeWordsInLine(
     }
 
     // Ensure monotonic minimum word width (at least 60ms per word when possible)
-    const minWordDur = Math.min(0.06, span / (words.length * 2));
+    const minWordDur = Math.min(0.06, span / (normalized.length * 2));
     const prevBoundary = boundaries[boundaries.length - 1];
-    const maxAllowed = safeEnd - minWordDur * (words.length - 1 - i);
+    const maxAllowed = safeEnd - minWordDur * (normalized.length - 1 - i);
     const clamped = Math.max(prevBoundary + minWordDur, Math.min(maxAllowed, snappedTime));
     boundaries.push(clamped);
   }
   boundaries.push(safeEnd);
 
-  return words.map((text, idx) => ({
+  return normalized.map((tok, idx) => ({
     id: `word-${lineIndex}-${idx}`,
-    text,
+    text: tok.text,
     startSec: Number(boundaries[idx].toFixed(3)),
     endSec: Number(boundaries[idx + 1].toFixed(3)),
+    spaceAfter: tok.spaceAfter,
   }));
 }
 
@@ -381,7 +462,7 @@ export function alignLyricsWithWaveform(
         endSec: Number(lineEnd.toFixed(3)),
         stanzaBreakBefore: pl.stanzaBreakBefore,
         frameIndex: 0,
-        words: distributeWordsInLine(idx, pl.words, lineStart, lineEnd, null, rmsHz),
+        words: distributeWordsInLine(idx, pl.wordTokens, lineStart, lineEnd, null, rmsHz),
       };
     });
 
@@ -462,7 +543,7 @@ export function alignLyricsWithWaveform(
       endSec: Number(rawEnd.toFixed(3)),
       stanzaBreakBefore: pl.stanzaBreakBefore,
       frameIndex: 0,
-      words: distributeWordsInLine(i, pl.words, rawStart, rawEnd, rmsEnvelope, rmsHz),
+      words: distributeWordsInLine(i, pl.wordTokens, rawStart, rawEnd, rmsEnvelope, rmsHz),
     });
   }
 
@@ -542,6 +623,7 @@ export function alignLyricsWithWhisperWords(
           text: pl.words[w],
           startSec: Number(s.toFixed(3)),
           endSec: Number(e.toFixed(3)),
+          spaceAfter: pl.wordTokens[w]?.spaceAfter ?? w < count - 1,
         });
       }
       cursor += count;
@@ -688,6 +770,7 @@ export function alignLyricsWithWhisperWords(
         text: pl.words[w],
         startSec: Number(wordStarts[flatIdx].toFixed(3)),
         endSec: Number(wordEnds[flatIdx].toFixed(3)),
+        spaceAfter: pl.wordTokens[w]?.spaceAfter ?? w < count - 1,
       });
     }
     cursor += count;
@@ -718,10 +801,155 @@ export function resyncWordsWithinLines(
   rmsHz: number
 ): AlignedLyricLine[] {
   return lines.map((line, lIdx) => {
-    const rawWords = line.words.length > 0 ? line.words.map((w) => w.text) : splitLineIntoWords(line.text);
+    if (!line.text.trim() && line.words.length === 0) {
+      return line;
+    }
+    const rawTokens: ParsedWordToken[] =
+      line.words.length > 0
+        ? line.words.map((w, idx) => ({
+            text: w.text,
+            spaceAfter: w.spaceAfter ?? idx < line.words.length - 1,
+          }))
+        : tokenizeLineWithSpacing(line.text);
     return {
       ...line,
-      words: distributeWordsInLine(lIdx, rawWords, line.startSec, line.endSec, rmsEnvelope, rmsHz),
+      words: distributeWordsInLine(lIdx, rawTokens, line.startSec, line.endSec, rmsEnvelope, rmsHz),
     };
   });
+}
+
+function isPlaceholderLine(text: string): boolean {
+  const t = text.trim();
+  return t === '-' || t === '—' || t === '_';
+}
+
+/**
+ * Rescales an existing aligned line's words proportionally into a new [newStartSec, newEndSec] window.
+ */
+export function rescaleLineWordsToWindow(
+  line: AlignedLyricLine,
+  newStartSec: number,
+  newEndSec: number
+): AlignedLyricLine {
+  const nextStart = Number(newStartSec.toFixed(3));
+  const nextEnd = Number(Math.max(nextStart + 0.08, newEndSec).toFixed(3));
+
+  if (line.words.length === 0) {
+    return {
+      ...line,
+      startSec: nextStart,
+      endSec: nextEnd,
+    };
+  }
+
+  const oldStart = line.startSec;
+  const oldSpan = Math.max(0.001, line.endSec - oldStart);
+  const newSpan = nextEnd - nextStart;
+
+  return {
+    ...line,
+    startSec: nextStart,
+    endSec: nextEnd,
+    words: line.words.map((w) => {
+      const relS = (w.startSec - oldStart) / oldSpan;
+      const relE = (w.endSec - oldStart) / oldSpan;
+      return {
+        ...w,
+        startSec: Number((nextStart + relS * newSpan).toFixed(3)),
+        endSec: Number((nextStart + relE * newSpan).toFixed(3)),
+      };
+    }),
+  };
+}
+
+/**
+ * Aligns a secondary/paired lyrics track 1-to-1 against Track 0's aligned lines.
+ * - Standalone '-', '—', '_' lines act as intentional silent slots (keeps line indices aligned).
+ * - When secondary word/char count matches primary word count, inherits exact per-word timings.
+ * - Otherwise distributes secondary tokens smoothly inside primary[i]'s [startSec, endSec].
+ */
+export function alignPairedTrackToPrimary(
+  rawLyrics: string,
+  primaryLines: AlignedLyricLine[],
+  rmsEnvelope: Float32Array | null,
+  rmsHz: number,
+  linesPerFrame = 2
+): AlignedLyricLine[] {
+  const parsedLines = parseRawLyrics(rawLyrics);
+  if (parsedLines.length === 0 || primaryLines.length === 0) return [];
+
+  const aligned: AlignedLyricLine[] = [];
+
+  for (let i = 0; i < primaryLines.length; i++) {
+    const p = primaryLines[i];
+    const sec = parsedLines[i];
+
+    if (!sec || isPlaceholderLine(sec.text)) {
+      aligned.push({
+        id: `line-${i}`,
+        text: '',
+        startSec: p.startSec,
+        endSec: p.endSec,
+        stanzaBreakBefore: p.stanzaBreakBefore,
+        frameIndex: p.frameIndex,
+        words: [],
+      });
+      continue;
+    }
+
+    let words: WordSegment[];
+    if (sec.wordTokens.length === p.words.length && p.words.length > 0) {
+      words = sec.wordTokens.map((tok, wIdx) => ({
+        id: `word-${i}-${wIdx}`,
+        text: tok.text,
+        startSec: p.words[wIdx].startSec,
+        endSec: p.words[wIdx].endSec,
+        spaceAfter: tok.spaceAfter,
+      }));
+    } else {
+      words = distributeWordsInLine(
+        i,
+        sec.wordTokens,
+        p.startSec,
+        p.endSec,
+        rmsEnvelope,
+        rmsHz
+      );
+    }
+
+    aligned.push({
+      id: `line-${i}`,
+      text: sec.text,
+      startSec: p.startSec,
+      endSec: p.endSec,
+      stanzaBreakBefore: p.stanzaBreakBefore,
+      frameIndex: p.frameIndex,
+      words,
+    });
+  }
+
+  // If secondary lyrics have extra lines beyond primaryLines, append them cleanly after last line
+  if (parsedLines.length > primaryLines.length) {
+    let cursor = primaryLines[primaryLines.length - 1].endSec + 0.3;
+    for (let i = primaryLines.length; i < parsedLines.length; i++) {
+      const sec = parsedLines[i];
+      if (isPlaceholderLine(sec.text)) continue;
+      const lineDur = Math.max(0.8, sec.wordTokens.length * 0.35);
+      const startSec = Number(cursor.toFixed(3));
+      const endSec = Number((cursor + lineDur).toFixed(3));
+      cursor = endSec + 0.25;
+      aligned.push({
+        id: `line-${i}`,
+        text: sec.text,
+        startSec,
+        endSec,
+        stanzaBreakBefore: sec.stanzaBreakBefore,
+        frameIndex: 0,
+        words: distributeWordsInLine(i, sec.wordTokens, startSec, endSec, rmsEnvelope, rmsHz),
+      });
+    }
+  }
+
+  assignFramesToLines(aligned, linesPerFrame);
+  return aligned;
 }

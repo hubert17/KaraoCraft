@@ -435,10 +435,11 @@ def main():
     dictionary = bundle.get_dict(star="*")
     aligner = bundle.get_aligner()
 
+    has_japanese_kana = any("\u3040" <= ch <= "\u30ff" for word in words_raw for ch in word)
     transcript = []
     for w in words_raw:
         w_conv = w
-        if kks is not None and any("\u3040" <= ch <= "\u9fff" for ch in w_conv):
+        if kks is not None and has_japanese_kana and any("\u3040" <= ch <= "\u9fff" for ch in w_conv):
             w_conv = "".join(item["hepburn"] for item in kks.convert(w_conv))
         w_norm = re.sub(r"([aeiou])-([aeiou])", r"\1\2", w_conv.lower())
         w_norm = re.sub(r"([aeiou])-", r"\1\1", w_norm)

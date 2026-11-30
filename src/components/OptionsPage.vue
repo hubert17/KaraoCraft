@@ -9,6 +9,7 @@ const project = useProjectStore();
 const pageRef = ref<HTMLDivElement | null>(null);
 const belowVideoRef = ref<HTMLDivElement | null>(null);
 const previewMaxHeightPx = ref(270);
+const selectedColorTabIdx = ref(0);
 let resizeObserver: ResizeObserver | null = null;
 
 function recalcPreviewHeight() {
@@ -43,6 +44,26 @@ function adjustTextSize(delta: number) {
   project.options.textSize = next;
 }
 
+function adjustTrackFontScale(trackIdx: number, delta: number) {
+  const tr = project.tracks[trackIdx];
+  if (!tr) return;
+  const next = Math.round(Math.max(0.6, Math.min(1.1, tr.style.fontScale + delta)) * 100) / 100;
+  project.setTrackStyle(trackIdx, { fontScale: next });
+}
+
+function getSafeColorTabIdx(): number {
+  return selectedColorTabIdx.value < project.tracks.length ? selectedColorTabIdx.value : 0;
+}
+
+function getSectionLabel(idx: number): string {
+  const total = project.tracks.length;
+  if (total <= 1) return '';
+  if (total === 2) return idx === 0 ? 'Top' : 'Bottom';
+  if (idx === 0) return 'Top';
+  if (idx === 1) return 'Mid';
+  return 'Bot';
+}
+
 function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crimson') {
   if (preset === 'croonify') {
     project.options.bgColor = '#000000';
@@ -69,6 +90,9 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
     project.options.activeColor = '#ff4d4f';
     project.options.unsungColor = '#ffffff';
     project.options.outlineColor = '#991b1b';
+  }
+  if (project.primaryTrack) {
+    project.setTrackStyle(project.primaryTrackIndex, { activeColor: project.options.activeColor });
   }
 }
 </script>
@@ -154,7 +178,12 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
             <div class="flex items-center justify-between gap-3">
               <div>
                 <div class="text-base font-medium text-slate-800">Lines / Frame</div>
-                <div class="text-xs text-slate-500">{{ project.totalFramesCount }} frames total</div>
+                <div class="text-xs text-slate-500">
+                  {{ project.totalFramesCount }} frames
+                  <span v-if="project.tracks.length > 1" class="text-brand-purple font-semibold">
+                    · Max 2 (multi-lyrics)
+                  </span>
+                </div>
               </div>
               <div class="inline-flex items-center rounded-xl border border-slate-300 bg-white overflow-hidden">
                 <button
@@ -170,7 +199,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 </span>
                 <button
                   type="button"
-                  :disabled="project.options.linesPerFrame >= 8"
+                  :disabled="project.options.linesPerFrame >= project.maxLinesPerFrame"
                   @click="project.setLinesPerFrame(project.options.linesPerFrame + 1)"
                   class="w-10 h-10 flex items-center justify-center bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-900 transition-colors"
                 >
@@ -329,8 +358,21 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 Sung Sweep
               </label>
               <input
+                v-if="project.tracks.length <= 1"
                 id="opt-active-color"
                 v-model="project.options.activeColor"
+                type="color"
+                class="clean-swatch w-28 h-9"
+              />
+              <input
+                v-else
+                id="opt-active-color"
+                :value="project.tracks[getSafeColorTabIdx()].style.activeColor"
+                @input="
+                  project.setTrackStyle(getSafeColorTabIdx(), {
+                    activeColor: ($event.target as HTMLInputElement).value,
+                  })
+                "
                 type="color"
                 class="clean-swatch w-28 h-9"
               />
@@ -358,6 +400,127 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 type="color"
                 class="clean-swatch w-28 h-9"
               />
+            </div>
+          </div>
+        </div>
+
+        <!-- Per-Track Styling Bar (visible when 2 or 3 lyrics tabs exist) -->
+        <div
+          v-if="project.tracks.length > 1"
+          class="mt-4 bg-white rounded-2xl shadow-card border border-slate-200/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-500 mr-1">
+              Track Style:
+            </span>
+            <button
+              v-for="(tr, idx) in project.tracks"
+              :key="`opt-tr-${tr.id}`"
+              type="button"
+              @click="selectedColorTabIdx = idx"
+              class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer"
+              :class="
+                getSafeColorTabIdx() === idx
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200/70'
+              "
+            >
+              <span
+                class="w-2.5 h-2.5 rounded-full border border-white/60"
+                :style="{ backgroundColor: tr.style.activeColor }"
+              ></span>
+              <span>{{ tr.name }}</span>
+              <span
+                class="text-[10px] font-semibold px-1 rounded"
+                :class="
+                  getSafeColorTabIdx() === idx
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-200/80 text-slate-600'
+                "
+              >
+                {{ getSectionLabel(idx) }}
+              </span>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-4">
+            <!-- Sections vs Grouped Layout Toggle -->
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-slate-600">Layout:</span>
+              <div class="inline-flex rounded-lg bg-slate-200/80 p-0.5">
+                <button
+                  type="button"
+                  @click="project.options.multiTrackLayout = 'sections'"
+                  class="px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer"
+                  :class="
+                    (project.options.multiTrackLayout ?? 'sections') === 'sections'
+                      ? 'bg-brand-purple text-white shadow-2xs'
+                      : 'text-slate-700 hover:text-slate-950'
+                  "
+                  title="Separate Top / Middle / Bottom zones for each lyrics tab"
+                >
+                  Sections
+                </button>
+                <button
+                  type="button"
+                  @click="project.options.multiTrackLayout = 'grouped'"
+                  class="px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer"
+                  :class="
+                    project.options.multiTrackLayout === 'grouped'
+                      ? 'bg-brand-purple text-white shadow-2xs'
+                      : 'text-slate-700 hover:text-slate-950'
+                  "
+                  title="Group matching lines together per phrase"
+                >
+                  Grouped
+                </button>
+              </div>
+            </div>
+            <!-- Relative Font Scale -->
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-slate-600">Scale:</span>
+              <div class="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
+                <button
+                  type="button"
+                  :disabled="project.tracks[getSafeColorTabIdx()].style.fontScale <= 0.6"
+                  @click="adjustTrackFontScale(getSafeColorTabIdx(), -0.05)"
+                  class="w-7 h-7 flex items-center justify-center bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-900 cursor-pointer"
+                >
+                  <Minus class="w-3.5 h-3.5" />
+                </button>
+                <span class="w-11 text-center text-xs font-bold text-slate-900 tabular-nums select-none">
+                  {{ Math.round(project.tracks[getSafeColorTabIdx()].style.fontScale * 100) }}%
+                </span>
+                <button
+                  type="button"
+                  :disabled="project.tracks[getSafeColorTabIdx()].style.fontScale >= 1.1"
+                  @click="adjustTrackFontScale(getSafeColorTabIdx(), 0.05)"
+                  class="w-7 h-7 flex items-center justify-center bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-900 cursor-pointer"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Highlight Mode -->
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-slate-600">Highlight:</span>
+              <div class="inline-flex rounded-lg bg-slate-200/80 p-0.5">
+                <button
+                  v-for="mode in (['sweep', 'line', 'static'] as const)"
+                  :key="mode"
+                  type="button"
+                  @click="project.setTrackStyle(getSafeColorTabIdx(), { highlightMode: mode })"
+                  class="px-2.5 py-1 rounded-md text-xs font-bold capitalize transition-all cursor-pointer"
+                  :class="
+                    project.tracks[getSafeColorTabIdx()].style.highlightMode === mode
+                      ? 'bg-brand-purple text-white shadow-2xs'
+                      : 'text-slate-700 hover:text-slate-950'
+                  "
+                >
+                  {{ mode }}
+                </button>
+              </div>
             </div>
           </div>
         </div>

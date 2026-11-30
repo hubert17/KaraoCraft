@@ -110,6 +110,10 @@ function selectTab(tab: EditorTab) {
         <span>Frames</span>
         <span class="font-semibold text-slate-800">{{ project.totalFramesCount }}</span>
       </div>
+      <div v-if="project.tracks.length > 1" class="flex justify-between">
+        <span>Lyrics Tabs</span>
+        <span class="font-semibold text-brand-purple">{{ project.tracks.length }} / 3</span>
+      </div>
       <button
         type="button"
         @click="showAboutModalRef = true"

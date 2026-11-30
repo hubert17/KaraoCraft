@@ -38,7 +38,7 @@ const project = useProjectStore();
             <span>Resync Words Inside My Line Timings (Recommended)</span>
           </div>
           <p class="mt-1 text-sm text-slate-600 leading-relaxed pl-7">
-            Keeps your custom Line Start & End positions intact and re-distributes all words inside each line to match the vocal waveform.
+            Keeps your custom Line Start &amp; End positions intact across all lyrics tabs and re-distributes words inside each line to match the vocal waveform.
           </p>
         </button>
 
@@ -49,10 +49,10 @@ const project = useProjectStore();
         >
           <div class="flex items-center gap-2.5 font-bold text-lg text-slate-900">
             <RotateCcw class="w-5 h-5 text-slate-600" />
-            <span>Reset Everything & Re-Align Entire Song</span>
+            <span>Reset Everything &amp; Re-Align Entire Song</span>
           </div>
           <p class="mt-1 text-sm text-slate-600 leading-relaxed pl-7">
-            Rebuilds both Line Timings and Word Timings from scratch using your current lyrics in Basics. (Undoable with ⌘Z)
+            Rebuilds Line Timings and Word Timings from scratch across all lyrics tabs using your current lyrics in Basics. (Undoable with ⌘Z)
           </p>
         </button>
       </div>

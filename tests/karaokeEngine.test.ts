@@ -12,14 +12,18 @@ import {
 import {
   alignLyricsWithWaveform,
   alignLyricsWithWhisperWords,
+  alignPairedTrackToPrimary,
   resyncWordsWithinLines,
   parseRawLyrics,
+  tokenizeLineWithSpacing,
 } from '../src/services/alignmentEngine.ts';
 import {
   applyLyricsOffset,
   buildKaraokePresentationTimeline,
+  buildMultiTrackPresentationTimeline,
   computeBackgroundImageOpacity,
   computeOutroWatermarkOpacity,
+  computeScheduledLineTopPercent,
   generateAssSubtitle,
   generateEnhancedLrc,
   hexToAssColor,
@@ -510,5 +514,318 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     // 4. Strong full-mix DSP still overrides an accidental vocal filename tag
     const overrideRes = classifyAudioChannels(mixL, mixR, sr, 'Song (Vocals).mp3');
     assert.equal(overrideRes.classification, 'full_mix');
+  });
+
+  it('tokenizes unspaced CJK without artificial spaces and aligns paired tracks 1-to-1 and proportionally', () => {
+    const cjkTokens = tokenizeLineWithSpacing('我們今生有緣');
+    assert.equal(cjkTokens.length, 6);
+    assert.ok(cjkTokens.every((t) => t.spaceAfter === false), 'CJK chars must have spaceAfter=false');
+
+    const mixedTokens = tokenizeLineWithSpacing('Goodbye Day さよなら');
+    assert.equal(mixedTokens[0].text, 'Goodbye');
+    assert.equal(mixedTokens[0].spaceAfter, true);
+    assert.equal(mixedTokens[1].text, 'Day');
+    assert.equal(mixedTokens[1].spaceAfter, true);
+    assert.equal(mixedTokens[2].text, 'さ');
+    assert.equal(mixedTokens[2].spaceAfter, false);
+
+    // 1-to-1 syllable-to-character paired alignment (6 Pinyin syllables <-> 6 Hanzi chars)
+    const primary = alignLyricsWithWaveform(
+      ['Wo men jin sheng you yuan', 'Peng you a'].join(LF),
+      10,
+      null,
+      50,
+      2
+    );
+    const pairedHanzi = alignPairedTrackToPrimary(
+      ['我們今生有緣', '朋友啊'].join(LF),
+      primary,
+      null,
+      50,
+      2
+    );
+
+    assert.equal(pairedHanzi.length, 2);
+    assert.equal(pairedHanzi[0].words.length, 6);
+    assert.equal(pairedHanzi[0].words[0].startSec, primary[0].words[0].startSec);
+    assert.equal(pairedHanzi[0].words[5].endSec, primary[0].words[5].endSec);
+    assert.ok(pairedHanzi[0].words.every((w) => w.spaceAfter === false));
+
+    // Proportional paired alignment + silent placeholder '-'
+    const pairedTagalog = alignPairedTrackToPrimary(
+      ['Nais ko sanang malaman mo', '-'].join(LF),
+      primary,
+      null,
+      50,
+      2
+    );
+    assert.equal(pairedTagalog.length, 2);
+    assert.equal(pairedTagalog[0].startSec, primary[0].startSec);
+    assert.equal(pairedTagalog[0].endSec, primary[0].endSec);
+    assert.equal(pairedTagalog[1].text, '');
+    assert.equal(pairedTagalog[1].words.length, 0);
+  });
+
+  it('schedules 2-3 paired and independent duet tracks with max 2 slots, simultaneous lookahead, and multi-style ASS', () => {
+    const primaryLines = [
+      {
+        id: 'p-0',
+        text: 'Wo men jin sheng',
+        startSec: 10.0,
+        endSec: 13.0,
+        stanzaBreakBefore: false,
+        frameIndex: 0,
+        words: [
+          { id: 'pw-0', text: 'Wo', startSec: 10.0, endSec: 10.8, spaceAfter: true },
+          { id: 'pw-1', text: 'men', startSec: 10.8, endSec: 11.5, spaceAfter: true },
+          { id: 'pw-2', text: 'jin', startSec: 11.5, endSec: 12.2, spaceAfter: true },
+          { id: 'pw-3', text: 'sheng', startSec: 12.2, endSec: 13.0, spaceAfter: true },
+        ],
+      },
+      {
+        id: 'p-1',
+        text: 'Zhi yao bi ci',
+        startSec: 13.5,
+        endSec: 16.5,
+        stanzaBreakBefore: false,
+        frameIndex: 0,
+        words: [
+          { id: 'pw-4', text: 'Zhi', startSec: 13.5, endSec: 14.3, spaceAfter: true },
+          { id: 'pw-5', text: 'yao', startSec: 14.3, endSec: 15.0, spaceAfter: true },
+          { id: 'pw-6', text: 'bi', startSec: 15.0, endSec: 15.7, spaceAfter: true },
+          { id: 'pw-7', text: 'ci', startSec: 15.7, endSec: 16.5, spaceAfter: false },
+        ],
+      },
+      {
+        id: 'p-2',
+        text: 'Peng you a',
+        startSec: 18.0,
+        endSec: 21.0,
+        stanzaBreakBefore: true,
+        frameIndex: 1,
+        words: [{ id: 'pw-8', text: 'Peng you a', startSec: 18.0, endSec: 21.0, spaceAfter: false }],
+      },
+    ];
+
+    const hanziLines = alignPairedTrackToPrimary(
+      ['我們今生', '只要彼此', '朋友啊'].join(LF),
+      primaryLines,
+      null,
+      50,
+      2
+    );
+    const transLines = alignPairedTrackToPrimary(
+      ['Our fate in this life', 'As long as we stay true', 'My dear friend'].join(LF),
+      primaryLines,
+      null,
+      50,
+      2
+    );
+
+    const tracks = [
+      {
+        id: 'track-0',
+        name: 'Pinyin',
+        timingMode: 'paired' as const,
+        lines: primaryLines,
+        style: { activeColor: '#3dbeff', fontScale: 1.0, highlightMode: 'sweep' as const },
+      },
+      {
+        id: 'track-1',
+        name: '中文',
+        timingMode: 'paired' as const,
+        lines: hanziLines,
+        style: { activeColor: '#facc15', fontScale: 0.8, highlightMode: 'sweep' as const },
+      },
+      {
+        id: 'track-2',
+        name: 'English',
+        timingMode: 'paired' as const,
+        lines: transLines,
+        style: { activeColor: '#34d399', fontScale: 0.72, highlightMode: 'line' as const },
+      },
+    ];
+
+    // 1. Default Sectioned Layout (Top = Track 0 lines 1-2, Middle = Track 1 lines 1-2, Bottom = Track 2 lines 1-2)
+    const multiTl = buildMultiTrackPresentationTimeline({
+      tracks,
+      durationSec: 30,
+      linesPerFrame: 4,
+      title: 'Jin Sheng Yuan',
+      artist: 'Chuan Zi',
+    });
+
+    const at11 = multiTl.scheduledLines.filter(
+      (s) => 11.0 >= s.displayStartSec && 11.0 <= s.displayEndSec
+    );
+    // 2 slots * 3 tracks = 6 visible lines simultaneously
+    assert.equal(at11.length, 6);
+    assert.ok(at11.every((s) => s.totalSlots <= 2));
+    assert.ok(at11.every((s) => s.layoutMode === 'sections'));
+
+    // All 3 tracks in Slot 0 share identical displayStartSec / displayEndSec
+    const slot0At11 = at11.filter((s) => s.slotIndex === 0);
+    assert.equal(slot0At11.length, 3);
+    assert.equal(slot0At11[0].displayStartSec, slot0At11[1].displayStartSec);
+    assert.equal(slot0At11[0].displayEndSec, slot0At11[2].displayEndSec);
+
+    // Verify Top section (line 0, line 1) < Middle section (line 0, line 1) < Bottom section (line 0, line 1)
+    const yByTrackAndSlot = (tIdx: number, sIdx: number) => {
+      const item = at11.find((s) => s.trackIndex === tIdx && s.slotIndex === sIdx)!;
+      return computeScheduledLineTopPercent(item);
+    };
+    const topL0 = yByTrackAndSlot(0, 0);
+    const topL1 = yByTrackAndSlot(0, 1);
+    const midL0 = yByTrackAndSlot(1, 0);
+    const midL1 = yByTrackAndSlot(1, 1);
+    const botL0 = yByTrackAndSlot(2, 0);
+    const botL1 = yByTrackAndSlot(2, 1);
+    assert.ok(topL0 < topL1 && topL1 < midL0 && midL0 < midL1 && midL1 < botL0 && botL0 < botL1);
+    assert.ok(midL0 - topL1 > topL1 - topL0, 'Gap between Top & Middle sections must exceed intra-section spacing');
+    assert.ok(botL0 - midL1 > midL1 - midL0, 'Gap between Middle & Bottom sections must exceed intra-section spacing');
+
+    // Reordered tabs: move primary track to Middle (index 1), e.g. [Japanese, Romaji(Main), Tagalog]
+    const reorderedTracks = [
+      { ...tracks[1], isPrimary: false },
+      { ...tracks[0], isPrimary: true },
+      { ...tracks[2], isPrimary: false },
+    ];
+    const reorderedTl = buildMultiTrackPresentationTimeline({
+      tracks: reorderedTracks,
+      durationSec: 30,
+      linesPerFrame: 2,
+      multiTrackLayout: 'sections',
+    });
+    const reorderedAt11 = reorderedTl.scheduledLines.filter(
+      (s) => 11.0 >= s.displayStartSec && 11.0 <= s.displayEndSec
+    );
+    const reorderedByY = [...reorderedAt11].sort(
+      (a, b) => computeScheduledLineTopPercent(a) - computeScheduledLineTopPercent(b)
+    );
+    assert.deepEqual(
+      reorderedByY.map((s) => s.trackId),
+      ['track-1', 'track-1', 'track-0', 'track-0', 'track-2', 'track-2'],
+      'Reordered tabs must render Top=track-1, Middle=track-0(Main), Bottom=track-2'
+    );
+
+    // 2. Grouped Layout (multiTrackLayout: 'grouped'): Slot 0 subRows < Slot 1 subRows
+    const groupedTl = buildMultiTrackPresentationTimeline({
+      tracks,
+      durationSec: 30,
+      linesPerFrame: 4,
+      multiTrackLayout: 'grouped',
+    });
+    const groupedAt11 = groupedTl.scheduledLines.filter(
+      (s) => 11.0 >= s.displayStartSec && 11.0 <= s.displayEndSec
+    );
+    const slot0Tops = groupedAt11
+      .filter((s) => s.slotIndex === 0)
+      .sort((a, b) => (a.subRowIndex ?? 0) - (b.subRowIndex ?? 0))
+      .map((s) => computeScheduledLineTopPercent(s));
+    const slot1Tops = groupedAt11
+      .filter((s) => s.slotIndex === 1)
+      .sort((a, b) => (a.subRowIndex ?? 0) - (b.subRowIndex ?? 0))
+      .map((s) => computeScheduledLineTopPercent(s));
+    assert.ok(slot0Tops[0] < slot0Tops[1] && slot0Tops[1] < slot0Tops[2]);
+    assert.ok(slot0Tops[2] + 8 < slot1Tops[0], 'Expected clear gap between Slot 0 bundle and Slot 1 bundle');
+
+    // Lookahead at 15.5s (3s before p-2 at 18.0s = 15.0s): all 3 tracks of p-2 swap simultaneously into Slot 0!
+    const slot0At15_5 = multiTl.scheduledLines.filter(
+      (s) => s.slotIndex === 0 && 15.5 >= s.displayStartSec && 15.5 <= s.displayEndSec
+    );
+    assert.equal(slot0At15_5.length, 3);
+    assert.deepEqual(
+      slot0At15_5.map((s) => s.line.text),
+      ['Peng you a', '朋友啊', 'My dear friend']
+    );
+
+    // Independent Duet test: overlapping parts render simultaneously in Slot 0 and Slot 1
+    const duetTracks = [
+      tracks[0],
+      {
+        id: 'track-1',
+        name: 'Female',
+        timingMode: 'independent' as const,
+        lines: [
+          {
+            id: 'f-0',
+            text: 'Female harmony',
+            startSec: 10.5,
+            endSec: 12.8,
+            stanzaBreakBefore: false,
+            frameIndex: 0,
+            words: [
+              { id: 'fw-0', text: 'Female', startSec: 10.5, endSec: 11.4, spaceAfter: true },
+              { id: 'fw-1', text: 'harmony', startSec: 11.4, endSec: 12.8, spaceAfter: false },
+            ],
+          },
+        ],
+        style: { activeColor: '#f472b6', fontScale: 1.0, highlightMode: 'sweep' as const },
+      },
+    ];
+    const duetTl = buildMultiTrackPresentationTimeline({
+      tracks: duetTracks,
+      durationSec: 30,
+      linesPerFrame: 2,
+    });
+    const duetAt11 = duetTl.scheduledLines.filter(
+      (s) => 11.0 >= s.displayStartSec && 11.0 <= s.displayEndSec
+    );
+    assert.ok(duetAt11.some((s) => s.trackIndex === 0 && s.slotIndex === 0));
+    assert.ok(duetAt11.some((s) => s.trackIndex === 1 && s.slotIndex === 1));
+
+    // ASS generation & FFmpeg render check
+    const multiAss = generateAssSubtitle({
+      title: 'Jin Sheng Yuan',
+      artist: 'Chuan Zi',
+      lines: primaryLines,
+      tracks,
+      options: {
+        aspectRatio: '16:9',
+        bgColor: '#000000',
+        textSize: 40,
+        activeColor: '#3dbeff',
+        unsungColor: '#ffffff',
+        outlineColor: '#004bfa',
+        bold: true,
+        outline: true,
+        hCenter: true,
+        vCenter: true,
+        linesPerFrame: 2,
+        boxLeft: 0.07,
+        boxTop: 0.21,
+        boxWidth: 0.86,
+        boxHeight: 0.58,
+      },
+      durationSec: 30,
+      quality: '720p',
+    });
+
+    assert.ok(multiAss.includes('Style: Karaoke,'));
+    assert.ok(multiAss.includes('Style: Karaoke1,'));
+    assert.ok(multiAss.includes('Style: Karaoke2,'));
+    // CJK characters in ASS must NOT have artificial spaces between them
+    const bs = String.fromCharCode(92);
+    assert.ok(!multiAss.includes(`我 ${bs}kf`), 'CJK characters must not have spaces inserted between tokens');
+
+    // v3 Project JSON validation round-trip
+    const v3Json = JSON.stringify({
+      app: 'KaraoCraft',
+      version: 3,
+      title: 'Jin Sheng Yuan',
+      rawLyrics: 'Wo men jin sheng',
+      options: { aspectRatio: '16:9', linesPerFrame: 2 },
+      lines: primaryLines,
+      tracks: tracks.map((t) => ({
+        id: t.id,
+        name: t.name,
+        timingMode: t.timingMode,
+        rawLyrics: 'test',
+        style: t.style,
+        lines: t.lines,
+      })),
+    });
+    const parsedV3 = parseAndValidateProjectJson(v3Json);
+    assert.equal(parsedV3.tracks?.length, 3);
   });
 });
