@@ -33,7 +33,7 @@ function openExternal(url: string) {
                 KaraoCraft
               </DialogTitle>
               <span class="text-xs font-bold uppercase tracking-wider bg-purple-100 text-brand-purple px-2.5 py-0.5 rounded-full">
-                v0.5.0
+                v0.6.0
               </span>
             </div>
             <DialogDescription class="text-sm text-slate-500 mt-1">
