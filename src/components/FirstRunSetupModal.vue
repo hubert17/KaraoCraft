@@ -84,11 +84,12 @@ async function startAutoInstall() {
   >
     <DialogContent
       :show-close-button="!isInstalling"
-      class="sm:max-w-lg p-7 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0"
+      class="sm:max-w-lg flex flex-col max-h-[85vh] overflow-hidden p-0 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0"
       @interact-outside="(e) => { if (isInstalling) e.preventDefault(); }"
       @escape-key-down="(e) => { if (isInstalling) e.preventDefault(); }"
     >
-      <DialogHeader class="pb-4 border-b border-slate-200 text-left pr-8 gap-0">
+      <!-- Sticky Header -->
+      <DialogHeader class="shrink-0 px-7 pt-6 pb-4 pr-14 border-b border-slate-200 bg-white text-left gap-0">
         <div class="inline-flex items-center gap-1.5 text-brand-purple font-bold text-xs uppercase tracking-wider mb-1">
           <Sparkles class="w-4 h-4" />
           <span>First-Run Studio Setup</span>
@@ -98,7 +99,8 @@ async function startAutoInstall() {
         </DialogTitle>
       </DialogHeader>
 
-      <div class="mt-4 space-y-4 text-sm text-slate-600 leading-relaxed">
+      <!-- Scrollable Body -->
+      <div class="flex-1 min-h-0 overflow-y-auto px-7 py-5 space-y-4 text-sm text-slate-600 leading-relaxed">
         <DialogDescription class="text-sm text-slate-600 leading-relaxed">
           To automatically extract vocals &amp; instrumentals, synchronize lyrics, and export 1080p MP4 karaoke videos, KaraoCraft can download and configure its local AI engines in the background (one-time setup):
         </DialogDescription>
@@ -130,12 +132,12 @@ async function startAutoInstall() {
             <span
               class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
               :class="
-                project.systemCaps.whisperAvailable
+                project.systemCaps.alignerAvailable
                   ? 'bg-emerald-100 text-emerald-800'
                   : 'bg-amber-100 text-amber-800'
               "
             >
-              {{ project.systemCaps.whisperAvailable ? 'Ready' : 'Will Install' }}
+              {{ project.systemCaps.alignerAvailable ? 'Ready' : 'Will Install' }}
             </span>
           </div>
 
@@ -180,8 +182,8 @@ async function startAutoInstall() {
         </div>
       </div>
 
-      <!-- Actions -->
-      <DialogFooter class="mt-6 pt-4 border-t border-slate-200 flex-row items-center justify-between sm:justify-between gap-3">
+      <!-- Sticky Footer -->
+      <DialogFooter class="shrink-0 px-7 py-4 border-t border-slate-200 bg-slate-50/70 flex-row items-center justify-between sm:justify-between gap-3">
         <Button
           type="button"
           variant="ghost"

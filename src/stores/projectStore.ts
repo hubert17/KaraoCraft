@@ -6,7 +6,7 @@ import { audioEngine, base64ToFile, fileToBase64, type AudioMixMode } from '../s
 import type { AudioSourceClassification } from '../services/audioClassifier';
 import {
   alignLyricsWithWaveform,
-  alignLyricsWithWhisperWords,
+  alignLyricsWithForcedWords,
   alignPairedTrackToPrimary,
   assignFramesToLines,
   parseRawLyrics,
@@ -15,7 +15,7 @@ import {
   type AlignedLyricLine,
   type TrackTimingMode,
   type TrackVisualStyle,
-  type WhisperWordInput,
+  type AlignedWordInput,
 } from '../services/alignmentEngine';
 import {
   applyLyricsOffset,
@@ -71,8 +71,8 @@ export interface SystemCapabilities {
   ffmpegAvailable: boolean;
   ffmpegPath: string | null;
   libassAvailable: boolean;
-  whisperAvailable: boolean;
-  whisperEngine: string | null;
+  alignerAvailable: boolean;
+  alignerEngine: string | null;
   separatorAvailable: boolean;
 }
 
@@ -90,11 +90,10 @@ interface SeparateStemsResponse {
   modeUsed: string;
 }
 
-interface WhisperAlignmentResponse {
+interface MmsAlignmentResponse {
   available: boolean;
   engine: string | null;
-  exactAligned?: boolean;
-  words: WhisperWordInput[];
+  words: AlignedWordInput[];
 }
 
 interface RenderMp4Response {
@@ -134,8 +133,8 @@ export const useProjectStore = defineStore('project', () => {
     ffmpegAvailable: false,
     ffmpegPath: null,
     libassAvailable: false,
-    whisperAvailable: false,
-    whisperEngine: null,
+    alignerAvailable: false,
+    alignerEngine: null,
     separatorAvailable: false,
   });
 
@@ -400,7 +399,7 @@ export const useProjectStore = defineStore('project', () => {
   const selectedWordId = ref<string | null>(null);
   const isAligning = ref(false);
   const alignmentMessage = ref('');
-  const alignmentSource = ref<'whisper' | 'waveform' | 'manual'>('waveform');
+  const alignmentSource = ref<'mms_fa' | 'waveform' | 'manual'>('waveform');
 
   // Undo History (JSON snapshots of lines)
   const undoStack = ref<string[]>([]);
@@ -516,7 +515,7 @@ export const useProjectStore = defineStore('project', () => {
       systemCaps.value = caps;
       if (
         promptIfMissing &&
-        (!caps.ffmpegAvailable || !caps.whisperAvailable || !caps.separatorAvailable)
+        (!caps.ffmpegAvailable || !caps.alignerAvailable || !caps.separatorAvailable)
       ) {
         showFirstRunSetupRef.value = true;
       }
@@ -1265,34 +1264,33 @@ export const useProjectStore = defineStore('project', () => {
   async function alignTrackWithVocalAudio(
     track: LyricsTrack,
     effectiveLinesPerFrame: number
-  ): Promise<{ aligned: AlignedLyricLine[]; source: 'whisper' | 'waveform' }> {
+  ): Promise<{ aligned: AlignedLyricLine[]; source: 'mms_fa' | 'waveform' }> {
     const targetVocal = track.vocalFile;
     const targetEnv = track.rmsEnvelope;
     const targetHz = track.rmsHz;
     const targetDur = track.vocalDuration || duration.value;
 
-    if (isTauriEnv.value && systemCaps.value.whisperAvailable && targetVocal) {
+    if (isTauriEnv.value && systemCaps.value.alignerAvailable && targetVocal) {
       try {
         const ext = targetVocal.name.split('.').pop() || 'mp3';
         const b64 = await fileToBase64(targetVocal);
         const lyricWords = parseRawLyrics(track.rawLyrics).flatMap((l) => l.words);
-        const resp = await invoke<WhisperAlignmentResponse>('transcribe_whisper_words', {
+        const resp = await invoke<MmsAlignmentResponse>('align_lyrics_mms', {
           audioBase64: b64,
           audioExt: ext,
           lyricWords,
         });
-        if (resp.available && resp.words.length >= 3) {
+        if (resp.available && resp.words.length > 0) {
           return {
-            aligned: alignLyricsWithWhisperWords(
+            aligned: alignLyricsWithForcedWords(
               track.rawLyrics,
               resp.words,
               targetDur,
               targetEnv,
               targetHz,
-              effectiveLinesPerFrame,
-              Boolean(resp.exactAligned)
+              effectiveLinesPerFrame
             ),
-            source: 'whisper',
+            source: 'mms_fa',
           };
         }
       } catch {
@@ -1329,7 +1327,7 @@ export const useProjectStore = defineStore('project', () => {
     }, 280);
 
     try {
-      if (isTauriEnv.value && !systemCaps.value.whisperAvailable) {
+      if (isTauriEnv.value && !systemCaps.value.alignerAvailable) {
         await detectSystemCapabilities();
       }
 

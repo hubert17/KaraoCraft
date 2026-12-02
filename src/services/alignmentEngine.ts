@@ -30,7 +30,7 @@ export interface AlignedLyricLine {
   words: WordSegment[];
 }
 
-export interface WhisperWordInput {
+export interface AlignedWordInput {
   word: string;
   start: number;
   end: number;
@@ -551,225 +551,39 @@ export function alignLyricsWithWaveform(
   return aligned;
 }
 
-function normalizeTokenForMatch(s: string): string {
-  return s
-    .toLowerCase()
-    .split('')
-    .filter((ch) => {
-      const code = ch.charCodeAt(0);
-      return (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || isCjkOrKana(code);
-    })
-    .join('');
-}
-
-function tokenSimilarity(a: string, b: string): number {
-  const na = normalizeTokenForMatch(a);
-  const nb = normalizeTokenForMatch(b);
-  if (!na || !nb) return 0;
-  if (na === nb) return 1.0;
-  if (na.startsWith(nb) || nb.startsWith(na)) {
-    return (Math.min(na.length, nb.length) / Math.max(na.length, nb.length)) * 0.9;
-  }
-  let matches = 0;
-  const minLen = Math.min(na.length, nb.length);
-  for (let i = 0; i < minLen; i++) {
-    if (na[i] === nb[i]) matches++;
-  }
-  return matches / Math.max(na.length, nb.length);
-}
-
 /**
- * Aligns pasted lyrics against Whisper word-level timestamps using Needleman-Wunsch DP,
- * interpolating any unmatched words with the vocal energy envelope.
+ * Maps 1-to-1 MMS_FA phonetic forced-alignment word timestamps directly onto parsed lyrics,
+ * falling back to the vocal-envelope waveform aligner if counts do not match.
  */
-export function alignLyricsWithWhisperWords(
+export function alignLyricsWithForcedWords(
   rawLyrics: string,
-  whisperWords: WhisperWordInput[],
+  alignedWords: AlignedWordInput[],
   durationSec: number,
   rmsEnvelope: Float32Array | null,
   rmsHz: number,
-  linesPerFrame = 4,
-  exactAligned = false
+  linesPerFrame = 4
 ): AlignedLyricLine[] {
   const parsedLines = parseRawLyrics(rawLyrics);
   if (parsedLines.length === 0) return [];
-  if (whisperWords.length < 3) {
+
+  const totalWords = parsedLines.reduce((sum, pl) => sum + pl.words.length, 0);
+  if (totalWords === 0 || alignedWords.length !== totalWords) {
     return alignLyricsWithWaveform(rawLyrics, durationSec, rmsEnvelope, rmsHz, linesPerFrame);
   }
 
-  // Flatten lyric words
-  const flatTokens: { lineIdx: number; wordIdx: number; text: string }[] = [];
-  parsedLines.forEach((pl, lIdx) => {
-    pl.words.forEach((w, wIdx) => {
-      flatTokens.push({ lineIdx: lIdx, wordIdx: wIdx, text: w });
-    });
-  });
-
-  const N = flatTokens.length;
-  const M = whisperWords.length;
-
-  // Fast path: 1-to-1 Phonetic Forced Alignment (MMS_FA)
-  if (exactAligned && N === M) {
-    let cursor = 0;
-    const aligned: AlignedLyricLine[] = parsedLines.map((pl, lIdx) => {
-      const count = pl.words.length;
-      const words: WordSegment[] = [];
-      for (let w = 0; w < count; w++) {
-        const ww = whisperWords[cursor + w];
-        const s = Math.max(0, ww.start);
-        const e = Math.max(s + 0.08, ww.end);
-        words.push({
-          id: `word-${lIdx}-${w}`,
-          text: pl.words[w],
-          startSec: Number(s.toFixed(3)),
-          endSec: Number(e.toFixed(3)),
-          spaceAfter: pl.wordTokens[w]?.spaceAfter ?? w < count - 1,
-        });
-      }
-      cursor += count;
-      const lineStart = words[0]?.startSec ?? 0;
-      const lineEnd = words[words.length - 1]?.endSec ?? lineStart + 1;
-
-      return {
-        id: `line-${lIdx}`,
-        text: pl.text,
-        startSec: lineStart,
-        endSec: lineEnd,
-        stanzaBreakBefore: pl.stanzaBreakBefore,
-        frameIndex: 0,
-        words,
-      };
-    });
-
-    assignFramesToLines(aligned, linesPerFrame);
-    return aligned;
-  }
-
-  // DP matrix for sequence alignment
-  const gapPenalty = -0.35;
-  const dp = new Float32Array((N + 1) * (M + 1));
-  const trace = new Uint8Array((N + 1) * (M + 1)); // 1 = diag, 2 = up (skip lyric), 3 = left (skip whisper)
-
-  for (let i = 1; i <= N; i++) {
-    dp[i * (M + 1)] = i * gapPenalty;
-    trace[i * (M + 1)] = 2;
-  }
-  for (let j = 1; j <= M; j++) {
-    dp[j] = j * gapPenalty;
-    trace[j] = 3;
-  }
-
-  for (let i = 1; i <= N; i++) {
-    const lWord = flatTokens[i - 1].text;
-    for (let j = 1; j <= M; j++) {
-      const sim = tokenSimilarity(lWord, whisperWords[j - 1].word);
-      const matchScore = sim >= 0.45 ? sim * 1.6 : -0.4;
-
-      const diag = dp[(i - 1) * (M + 1) + (j - 1)] + matchScore;
-      const up = dp[(i - 1) * (M + 1) + j] + gapPenalty;
-      const left = dp[i * (M + 1) + (j - 1)] + gapPenalty;
-
-      const idx = i * (M + 1) + j;
-      if (diag >= up && diag >= left) {
-        dp[idx] = diag;
-        trace[idx] = 1;
-      } else if (up >= left) {
-        dp[idx] = up;
-        trace[idx] = 2;
-      } else {
-        dp[idx] = left;
-        trace[idx] = 3;
-      }
-    }
-  }
-
-  const matchedWhisperIdx = new Int32Array(N).fill(-1);
-  let ci = N;
-  let cj = M;
-  let matchCount = 0;
-
-  while (ci > 0 && cj > 0) {
-    const dir = trace[ci * (M + 1) + cj];
-    if (dir === 1) {
-      const sim = tokenSimilarity(flatTokens[ci - 1].text, whisperWords[cj - 1].word);
-      if (sim >= 0.45) {
-        matchedWhisperIdx[ci - 1] = cj - 1;
-        matchCount++;
-      }
-      ci--;
-      cj--;
-    } else if (dir === 2) {
-      ci--;
-    } else {
-      cj--;
-    }
-  }
-
-  // If Whisper matched fewer than 20% of words (e.g. wrong language auto-detect), use waveform aligner
-  if (matchCount < Math.max(2, N * 0.2)) {
-    return alignLyricsWithWaveform(rawLyrics, durationSec, rmsEnvelope, rmsHz, linesPerFrame);
-  }
-
-  // Fill in start/end for every flat token via anchor interpolation
-  const wordStarts = new Float64Array(N);
-  const wordEnds = new Float64Array(N);
-
-  for (let k = 0; k < N; k++) {
-    const wIdx = matchedWhisperIdx[k];
-    if (wIdx >= 0) {
-      wordStarts[k] = whisperWords[wIdx].start;
-      wordEnds[k] = Math.max(whisperWords[wIdx].start + 0.08, whisperWords[wIdx].end);
-    }
-  }
-
-  // Interpolate unmatched spans between matched anchors
-  const islands =
-    rmsEnvelope && rmsEnvelope.length > 0
-      ? detectVocalIslands(rmsEnvelope, rmsHz, Math.max(2.0, durationSec || 180))
-      : [];
-  const firstIslandStart = islands[0]?.startSec ?? Math.max(0, (whisperWords[0]?.start ?? 1) - 0.8);
-
-  let idx = 0;
-  while (idx < N) {
-    if (matchedWhisperIdx[idx] >= 0) {
-      idx++;
-      continue;
-    }
-    const spanStart = idx;
-    while (idx < N && matchedWhisperIdx[idx] < 0) {
-      idx++;
-    }
-    const spanEnd = idx - 1;
-
-    const tLeft =
-      spanStart > 0
-        ? wordEnds[spanStart - 1]
-        : Math.min(firstIslandStart, Math.max(0, (whisperWords[0]?.start ?? 1) - 0.8));
-    const tRight =
-      idx < N
-        ? Math.max(tLeft + 0.15, wordStarts[idx])
-        : Math.min(durationSec, Math.max(tLeft + (spanEnd - spanStart + 1) * 0.4, whisperWords[M - 1].end + 0.5));
-
-    const sliceWords = flatTokens.slice(spanStart, spanEnd + 1).map((t) => t.text);
-    const distributed = distributeWordsInLine(0, sliceWords, tLeft, tRight, rmsEnvelope, rmsHz);
-    distributed.forEach((dw, offset) => {
-      wordStarts[spanStart + offset] = dw.startSec;
-      wordEnds[spanStart + offset] = dw.endSec;
-    });
-  }
-
-  // Reconstruct lines from flat word timestamps
   let cursor = 0;
   const aligned: AlignedLyricLine[] = parsedLines.map((pl, lIdx) => {
     const count = pl.words.length;
     const words: WordSegment[] = [];
     for (let w = 0; w < count; w++) {
-      const flatIdx = cursor + w;
+      const aw = alignedWords[cursor + w];
+      const s = Math.max(0, aw.start);
+      const e = Math.max(s + 0.08, aw.end);
       words.push({
         id: `word-${lIdx}-${w}`,
         text: pl.words[w],
-        startSec: Number(wordStarts[flatIdx].toFixed(3)),
-        endSec: Number(wordEnds[flatIdx].toFixed(3)),
+        startSec: Number(s.toFixed(3)),
+        endSec: Number(e.toFixed(3)),
         spaceAfter: pl.wordTokens[w]?.spaceAfter ?? w < count - 1,
       });
     }

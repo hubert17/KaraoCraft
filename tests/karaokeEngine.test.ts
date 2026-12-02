@@ -11,7 +11,7 @@ import {
 } from '../src/services/audioClassifier.ts';
 import {
   alignLyricsWithWaveform,
-  alignLyricsWithWhisperWords,
+  alignLyricsWithForcedWords,
   alignPairedTrackToPrimary,
   resyncWordsWithinLines,
   parseRawLyrics,
@@ -106,23 +106,17 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.equal(resynced[0].words[resynced[0].words.length - 1].endSec, 6.5);
   });
 
-  it('aligns pasted lyrics against Whisper word timestamps via DP', () => {
+  it('falls back to vocal waveform alignment when MMS_FA word count does not match lyrics', () => {
     const raw = ['Koi mo nidome', 'Sukoshi wa jouzu'].join(LF);
-    const whisperWords = [
+    const mismatched = [
       { word: 'Koi', start: 1.2, end: 1.6 },
       { word: 'mo', start: 1.65, end: 1.9 },
-      { word: 'nidome', start: 1.95, end: 2.7 },
-      { word: 'Sukoshi', start: 3.5, end: 4.1 },
-      { word: 'wa', start: 4.12, end: 4.35 },
-      { word: 'jouzu', start: 4.4, end: 5.2 },
     ];
 
-    const aligned = alignLyricsWithWhisperWords(raw, whisperWords, 8, null, 50, 4);
+    const aligned = alignLyricsWithForcedWords(raw, mismatched, 8, null, 50, 4);
     assert.equal(aligned.length, 2);
-    assert.equal(aligned[0].startSec, 1.2);
-    assert.equal(aligned[0].endSec, 2.7);
-    assert.equal(aligned[1].startSec, 3.5);
-    assert.equal(aligned[1].endSec, 5.2);
+    assert.equal(aligned[0].words.length, 3);
+    assert.equal(aligned[1].words.length, 3);
   });
 
   it('maps 1-to-1 MMS_FA phonetic forced alignment timestamps directly without string-match loss', () => {
@@ -138,7 +132,7 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
       { word: 'ni', start: 21.4, end: 22.04 },
     ];
 
-    const aligned = alignLyricsWithWhisperWords(raw, mmsWords, 240.5, null, 50, 4, true);
+    const aligned = alignLyricsWithForcedWords(raw, mmsWords, 240.5, null, 50, 4);
     assert.equal(aligned.length, 2);
     assert.equal(aligned[0].startSec, 15.12);
     assert.equal(aligned[0].endSec, 17.96);

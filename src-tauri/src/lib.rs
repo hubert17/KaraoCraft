@@ -32,8 +32,8 @@ pub struct SystemCapabilities {
     pub ffmpeg_available: bool,
     pub ffmpeg_path: Option<String>,
     pub libass_available: bool,
-    pub whisper_available: bool,
-    pub whisper_engine: Option<String>,
+    pub aligner_available: bool,
+    pub aligner_engine: Option<String>,
     pub separator_available: bool,
 }
 
@@ -86,7 +86,7 @@ pub struct GenerateMelodyGuideResponse {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct WhisperWord {
+pub struct AlignedWord {
     pub word: String,
     pub start: f64,
     pub end: f64,
@@ -94,11 +94,10 @@ pub struct WhisperWord {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WhisperAlignmentResponse {
+pub struct MmsAlignmentResponse {
     pub available: bool,
     pub engine: Option<String>,
-    pub exact_aligned: bool,
-    pub words: Vec<WhisperWord>,
+    pub words: Vec<AlignedWord>,
 }
 
 #[derive(Deserialize)]
@@ -333,17 +332,6 @@ fn find_mms_python() -> Option<PathBuf> {
         candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python"));
         candidates.push(home_path.join(".local/pipx/venvs/openai-whisper/bin/python3"));
     }
-    if let Some((_, whisper_bin)) = search_binary(&["whisper"]) {
-        if let Ok(head) = fs::read_to_string(&whisper_bin) {
-            if let Some(first_line) = head.lines().next() {
-                if let Some(rest) = first_line.strip_prefix("#!") {
-                    if let Some(py_token) = rest.split_whitespace().next() {
-                        candidates.push(PathBuf::from(py_token));
-                    }
-                }
-            }
-        }
-    }
     candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
     candidates.push(PathBuf::from("/usr/local/bin/python3"));
 
@@ -364,7 +352,7 @@ fn find_mms_python() -> Option<PathBuf> {
     None
 }
 
-const MMS_ALIGNER_SCRIPT: &str = r#"import json, re, subprocess, sys, numpy as np, torch
+const MMS_ALIGNER_SCRIPT: &str = r#"import json, os, re, subprocess, sys, numpy as np, torch
 from torchaudio.pipelines import MMS_FA as bundle
 import uroman as ur
 
@@ -374,20 +362,7 @@ try:
 except Exception:
     kks = None
 
-def main():
-    audio_path = sys.argv[1]
-    words_json_path = sys.argv[2]
-    out_json_path = sys.argv[3]
-    ffmpeg_bin = sys.argv[4]
-
-    with open(words_json_path, "r", encoding="utf-8") as f:
-        words_raw = json.load(f)
-
-    if not words_raw:
-        with open(out_json_path, "w", encoding="utf-8") as f:
-            json.dump([], f)
-        return
-
+def compute_emissions_and_rms(audio_path, ffmpeg_bin):
     cmd = [ffmpeg_bin, "-v", "error", "-i", audio_path, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"]
     raw_pcm = subprocess.check_output(cmd)
     samples = np.frombuffer(raw_pcm, dtype=np.float32).copy()
@@ -418,15 +393,70 @@ def main():
 
     emission = torch.cat(emissions, dim=0)
     num_frames = emission.size(0)
+
+    hop = max(1, len(samples) // num_frames)
+    usable = num_frames * hop
+    if usable <= len(samples):
+        chunks = samples[:usable].reshape(num_frames, hop)
+    else:
+        padded = np.pad(samples, (0, usable - len(samples)))
+        chunks = padded.reshape(num_frames, hop)
+    frame_rms = np.sqrt(np.mean(chunks * chunks, axis=1)).astype(np.float32)
+    smooth_rms = np.convolve(frame_rms, np.ones(5, dtype=np.float32) / 5.0, mode="same").astype(np.float32)
+    return emission, smooth_rms, duration
+
+def main():
+    audio_path = sys.argv[1]
+    words_json_path = sys.argv[2]
+    out_json_path = sys.argv[3]
+    ffmpeg_bin = sys.argv[4]
+    cache_path = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else None
+
+    with open(words_json_path, "r", encoding="utf-8") as f:
+        words_raw = json.load(f)
+
+    if not words_raw:
+        with open(out_json_path, "w", encoding="utf-8") as f:
+            json.dump([], f)
+        return
+
+    emission = None
+    smooth_rms = None
+    duration = 0.0
+
+    if cache_path and os.path.isfile(cache_path):
+        try:
+            cached = torch.load(cache_path, map_location="cpu", weights_only=True)
+            em = cached["emission"].float()
+            rms = cached["smooth_rms"].numpy()
+            dur = float(cached["duration"])
+            if em.ndim == 2 and em.size(0) > 0 and len(rms) == em.size(0) and dur > 0:
+                emission = em
+                smooth_rms = rms
+                duration = dur
+        except Exception:
+            emission = None
+
+    if emission is None:
+        emission, smooth_rms, duration = compute_emissions_and_rms(audio_path, ffmpeg_bin)
+        if cache_path:
+            try:
+                tmp_path = f"{cache_path}.{os.getpid()}.tmp"
+                torch.save(
+                    {
+                        "emission": emission.half(),
+                        "smooth_rms": torch.from_numpy(smooth_rms),
+                        "duration": duration,
+                    },
+                    tmp_path,
+                )
+                os.replace(tmp_path, cache_path)
+            except Exception:
+                pass
+
+    num_frames = emission.size(0)
     ratio = duration / num_frames
 
-    hop = max(1, int(round(len(samples) / num_frames)))
-    frame_rms = np.zeros(num_frames, dtype=np.float32)
-    for i in range(num_frames):
-        seg = samples[i * hop : min(len(samples), (i + 1) * hop)]
-        if len(seg) > 0:
-            frame_rms[i] = np.sqrt(np.mean(seg * seg))
-    smooth_rms = np.convolve(frame_rms, np.ones(5) / 5.0, mode="same")
     p20 = float(np.percentile(smooth_rms, 20))
     p85 = float(np.percentile(smooth_rms, 85))
     sustain_thresh = max(0.012, p20 + (p85 - p20) * 0.12)
@@ -719,20 +749,14 @@ fn check_system_capabilities() -> SystemCapabilities {
         .unwrap_or(false);
 
     let mms_py = find_mms_python();
-    let whisper_found = if mms_py.is_some() {
-        Some(("mms_fa".to_string(), mms_py.unwrap()))
-    } else {
-        search_binary(&["mlx_whisper", "whisper"])
-    };
-
     let separator_available = find_separator_python().is_some();
 
     SystemCapabilities {
         ffmpeg_available: ffmpeg_found.is_some(),
         ffmpeg_path: ffmpeg_found.map(|(_, p)| p.to_string_lossy().to_string()),
         libass_available,
-        whisper_available: whisper_found.is_some(),
-        whisper_engine: whisper_found.map(|(name, _)| name),
+        aligner_available: mms_py.is_some(),
+        aligner_engine: mms_py.map(|_| "mms_fa".to_string()),
         separator_available,
     }
 }
@@ -1586,15 +1610,66 @@ async fn generate_melody_guide(
     .map_err(|e| format!("Melody guide task panicked: {}", e))?
 }
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn prune_mms_cache(cache_dir: &PathBuf, max_entries: usize) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut pt_files: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pt"))
+        .map(|p| {
+            let mtime = fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            (mtime, p)
+        })
+        .collect();
+    if pt_files.len() <= max_entries {
+        return;
+    }
+    pt_files.sort_by_key(|(t, _)| *t);
+    for (_, path) in pt_files.iter().take(pt_files.len() - max_entries) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 #[tauri::command]
-async fn transcribe_whisper_words(
+async fn align_lyrics_mms(
     audio_base64: String,
     audio_ext: String,
-    lyric_words: Option<Vec<String>>,
-) -> Result<WhisperAlignmentResponse, String> {
+    lyric_words: Vec<String>,
+) -> Result<MmsAlignmentResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if lyric_words.is_empty() {
+            return Ok(MmsAlignmentResponse {
+                available: false,
+                engine: None,
+                words: Vec::new(),
+            });
+        }
+
+        let (Some(py_path), Some((_, ffmpeg_path))) =
+            (find_mms_python(), search_binary(&["ffmpeg"]))
+        else {
+            return Ok(MmsAlignmentResponse {
+                available: false,
+                engine: None,
+                words: Vec::new(),
+            });
+        };
+
         let stamp = unique_stamp();
-        let work_dir = env::temp_dir().join(format!("karaocraft_whisper_{}", stamp));
+        let work_dir = env::temp_dir().join(format!("karaocraft_mms_{}", stamp));
         fs::create_dir_all(&work_dir)
             .map_err(|e| format!("Failed to create temp directory: {}", e))?;
 
@@ -1607,138 +1682,71 @@ async fn transcribe_whisper_words(
         let audio_path = work_dir.join(format!("vocal.{}", safe_ext));
 
         let audio_bytes = decode_base64(&audio_base64)?;
-        fs::write(&audio_path, audio_bytes)
+        let audio_hash = fnv1a_64(&audio_bytes);
+        fs::write(&audio_path, &audio_bytes)
             .map_err(|e| format!("Failed to write temp audio file: {}", e))?;
+
+        let cache_dir = env::temp_dir().join("karaocraft_mms_cache");
+        let _ = fs::create_dir_all(&cache_dir);
+        prune_mms_cache(&cache_dir, 6);
+        let cache_path = cache_dir.join(format!("{:016x}.pt", audio_hash));
 
         let existing_path = env::var("PATH").unwrap_or_default();
         let enriched_path = format!("/opt/homebrew/bin:/usr/local/bin:{}", existing_path);
 
-        // Tier 1: MMS_FA Phonetic Forced Alignment (when lyric_words & torchaudio+uroman are available)
-        if let Some(ref req_words) = lyric_words {
-            if !req_words.is_empty() {
-                if let (Some(py_path), Some((_, ffmpeg_path))) =
-                    (find_mms_python(), search_binary(&["ffmpeg"]))
-                {
-                    let script_path = work_dir.join("align_mms.py");
-                    let words_in_path = work_dir.join("words_in.json");
-                    let words_out_path = work_dir.join("words_out.json");
+        let script_path = work_dir.join("align_mms.py");
+        let words_in_path = work_dir.join("words_in.json");
+        let words_out_path = work_dir.join("words_out.json");
 
-                    if fs::write(&script_path, MMS_ALIGNER_SCRIPT).is_ok()
-                        && serde_json::to_string(req_words)
-                            .ok()
-                            .and_then(|s| fs::write(&words_in_path, s).ok())
-                            .is_some()
-                    {
-                        let run = Command::new(&py_path)
-                            .env("PATH", &enriched_path)
-                            .arg(&script_path)
-                            .arg(&audio_path)
-                            .arg(&words_in_path)
-                            .arg(&words_out_path)
-                            .arg(&ffmpeg_path)
-                            .output();
+        if fs::write(&script_path, MMS_ALIGNER_SCRIPT).is_ok()
+            && serde_json::to_string(&lyric_words)
+                .ok()
+                .and_then(|s| fs::write(&words_in_path, s).ok())
+                .is_some()
+        {
+            let run = Command::new(&py_path)
+                .env("PATH", &enriched_path)
+                .arg(&script_path)
+                .arg(&audio_path)
+                .arg(&words_in_path)
+                .arg(&words_out_path)
+                .arg(&ffmpeg_path)
+                .arg(&cache_path)
+                .output();
 
-                        if let Ok(out) = run {
-                            if out.status.success() && words_out_path.is_file() {
-                                if let Ok(raw_json) = fs::read_to_string(&words_out_path) {
-                                    if let Ok(parsed) =
-                                        serde_json::from_str::<serde_json::Value>(&raw_json)
-                                    {
-                                        if let Some(arr) = parsed.as_array() {
-                                            let mut mms_words = Vec::with_capacity(arr.len());
-                                            for item in arr {
-                                                let text = item
-                                                    .get("word")
-                                                    .and_then(|v| v.as_str())
-                                                    .unwrap_or("")
-                                                    .to_string();
-                                                let start = item
-                                                    .get("start")
-                                                    .and_then(|v| v.as_f64())
-                                                    .unwrap_or(0.0);
-                                                let end = item
-                                                    .get("end")
-                                                    .and_then(|v| v.as_f64())
-                                                    .unwrap_or(start + 0.08);
-                                                mms_words.push(WhisperWord {
-                                                    word: text,
-                                                    start,
-                                                    end,
-                                                });
-                                            }
-                                            if mms_words.len() == req_words.len() {
-                                                let _ = fs::remove_dir_all(&work_dir);
-                                                return Ok(WhisperAlignmentResponse {
-                                                    available: true,
-                                                    engine: Some("mms_fa".to_string()),
-                                                    exact_aligned: true,
-                                                    words: mms_words,
-                                                });
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Tier 2: Whisper CLI fallback
-        let Some((engine_name, engine_path)) = search_binary(&["mlx_whisper", "whisper"]) else {
-            let _ = fs::remove_dir_all(&work_dir);
-            return Ok(WhisperAlignmentResponse {
-                available: false,
-                engine: None,
-                exact_aligned: false,
-                words: Vec::new(),
-            });
-        };
-
-        let mut cmd = Command::new(&engine_path);
-        cmd.env("PATH", enriched_path)
-            .arg(&audio_path)
-            .arg("--word_timestamps")
-            .arg("True")
-            .arg("--output_format")
-            .arg("json")
-            .arg("--output_dir")
-            .arg(&work_dir);
-
-        if engine_name == "whisper" {
-            cmd.arg("--model").arg("base");
-            cmd.arg("--fp16").arg("False");
-        }
-
-        let output = cmd.output();
-        let json_path = work_dir.join("vocal.json");
-
-        let mut words = Vec::new();
-        if output.is_ok() && json_path.is_file() {
-            if let Ok(raw_json) = fs::read_to_string(&json_path) {
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw_json) {
-                    if let Some(segments) = parsed.get("segments").and_then(|s| s.as_array()) {
-                        for seg in segments {
-                            if let Some(seg_words) = seg.get("words").and_then(|w| w.as_array()) {
-                                for w in seg_words {
-                                    let text = w
+            if let Ok(out) = run {
+                if out.status.success() && words_out_path.is_file() {
+                    if let Ok(raw_json) = fs::read_to_string(&words_out_path) {
+                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw_json) {
+                            if let Some(arr) = parsed.as_array() {
+                                let mut mms_words = Vec::with_capacity(arr.len());
+                                for item in arr {
+                                    let text = item
                                         .get("word")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or("")
-                                        .trim()
                                         .to_string();
-                                    let start =
-                                        w.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                                    let end =
-                                        w.get("end").and_then(|v| v.as_f64()).unwrap_or(start);
-                                    if !text.is_empty() {
-                                        words.push(WhisperWord {
-                                            word: text,
-                                            start,
-                                            end,
-                                        });
-                                    }
+                                    let start = item
+                                        .get("start")
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(0.0);
+                                    let end = item
+                                        .get("end")
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(start + 0.08);
+                                    mms_words.push(AlignedWord {
+                                        word: text,
+                                        start,
+                                        end,
+                                    });
+                                }
+                                if mms_words.len() == lyric_words.len() {
+                                    let _ = fs::remove_dir_all(&work_dir);
+                                    return Ok(MmsAlignmentResponse {
+                                        available: true,
+                                        engine: Some("mms_fa".to_string()),
+                                        words: mms_words,
+                                    });
                                 }
                             }
                         }
@@ -1748,16 +1756,14 @@ async fn transcribe_whisper_words(
         }
 
         let _ = fs::remove_dir_all(&work_dir);
-
-        Ok(WhisperAlignmentResponse {
-            available: !words.is_empty(),
-            engine: Some(engine_name),
-            exact_aligned: false,
-            words,
+        Ok(MmsAlignmentResponse {
+            available: false,
+            engine: None,
+            words: Vec::new(),
         })
     })
     .await
-    .map_err(|e| format!("Whisper task panicked: {}", e))?
+    .map_err(|e| format!("MMS_FA alignment task panicked: {}", e))?
 }
 
 #[tauri::command]
@@ -3009,7 +3015,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             check_system_capabilities,
-            transcribe_whisper_words,
+            align_lyrics_mms,
             separate_audio_stems,
             generate_melody_guide,
             render_karaoke_mp4,
