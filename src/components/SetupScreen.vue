@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
-import type { UnlistenFn } from '@tauri-apps/api/event';
+import { listenWindowFileDrop, type PlatformUnlisten } from '@/services/platform';
 import { useProjectStore } from '../stores/projectStore';
 import {
   CheckCircle2,
@@ -18,33 +17,28 @@ import {
 const project = useProjectStore();
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const isDragging = ref(false);
-let unlistenDragDrop: UnlistenFn | null = null;
+let unlistenDragDrop: PlatformUnlisten | null = null;
 
 const AUDIO_EXT_RE = /\.(wav|mp3|m4a|flac|aac|ogg|opus|mp4|mov|mkv|webm|aif|aiff)$/i;
 
 onMounted(async () => {
   if (!project.isTauriEnv) return;
-  try {
-    unlistenDragDrop = await getCurrentWebview().onDragDropEvent(async (event) => {
-      if (project.isBusySubmitting) return;
-      const { type } = event.payload;
-      if (type === 'enter' || type === 'over') {
-        isDragging.value = true;
-      } else if (type === 'leave') {
-        isDragging.value = false;
-      } else if (type === 'drop') {
-        isDragging.value = false;
-        const paths = event.payload.paths;
-        if (!paths || paths.length === 0) return;
-        const audioPath = paths.find((p) => AUDIO_EXT_RE.test(p)) || paths[0];
-        if (audioPath) {
-          await project.loadVocalFromPath(audioPath);
-        }
+  unlistenDragDrop = await listenWindowFileDrop(async (event) => {
+    if (project.isBusySubmitting) return;
+    if (event.type === 'enter' || event.type === 'over') {
+      isDragging.value = true;
+    } else if (event.type === 'leave') {
+      isDragging.value = false;
+    } else if (event.type === 'drop') {
+      isDragging.value = false;
+      const paths = event.paths;
+      if (!paths || paths.length === 0) return;
+      const audioPath = paths.find((p) => AUDIO_EXT_RE.test(p)) || paths[0];
+      if (audioPath) {
+        await project.loadVocalFromPath(audioPath);
       }
-    });
-  } catch {
-    // Ignore outside Tauri
-  }
+    }
+  });
 });
 
 onBeforeUnmount(() => {

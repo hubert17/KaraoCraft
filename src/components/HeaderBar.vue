@@ -1,7 +1,24 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
 import { useProjectStore, showAboutModalRef } from '../stores/projectStore';
+import {
+  formatShortcut,
+  startWindowDrag,
+  toggleWindowMaximize,
+} from '@/services/platform';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   FilePlus2,
   FolderOpen,
@@ -16,8 +33,6 @@ import {
 
 const project = useProjectStore();
 const loadInputRef = ref<HTMLInputElement | null>(null);
-const showSaveMenu = ref(false);
-const saveSplitRef = ref<HTMLElement | null>(null);
 
 function isInteractiveElement(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -27,18 +42,16 @@ function isInteractiveElement(target: EventTarget | null): boolean {
 
 function onTitlebarMouseDown(e: MouseEvent) {
   if (e.button !== 0 || isInteractiveElement(e.target)) return;
-  if (!project.isTauriEnv) return;
   if (e.detail === 1) {
-    void invoke('start_window_drag').catch(() => undefined);
+    startWindowDrag();
   }
 }
 
 function onTitlebarDoubleClick(e: MouseEvent) {
   if (isInteractiveElement(e.target)) return;
-  if (!project.isTauriEnv) return;
   e.preventDefault();
   e.stopPropagation();
-  void invoke('toggle_window_maximize').catch(() => undefined);
+  toggleWindowMaximize();
 }
 
 function handleBackToSetup() {
@@ -67,20 +80,11 @@ async function onProjectFileChange(e: Event) {
 }
 
 async function handlePrimarySave() {
-  showSaveMenu.value = false;
   await project.saveProjectFile();
 }
 
 async function handleSaveAs() {
-  showSaveMenu.value = false;
   await project.saveProjectFileAs();
-}
-
-function handleDocumentClick(e: MouseEvent) {
-  if (!showSaveMenu.value) return;
-  if (saveSplitRef.value && !saveSplitRef.value.contains(e.target as Node)) {
-    showSaveMenu.value = false;
-  }
 }
 
 function handleKeyDown(e: KeyboardEvent) {
@@ -88,20 +92,18 @@ function handleKeyDown(e: KeyboardEvent) {
     if (project.screen !== 'editor') return;
     e.preventDefault();
     if (e.shiftKey) {
-      handleSaveAs();
+      void handleSaveAs();
     } else {
-      handlePrimarySave();
+      void handlePrimarySave();
     }
   }
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', handleDocumentClick);
   window.addEventListener('keydown', handleKeyDown);
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', handleDocumentClick);
   window.removeEventListener('keydown', handleKeyDown);
 });
 </script>
@@ -133,51 +135,70 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-2.5 titlebar-no-drag">
-        <button
-          type="button"
-          @click="project.newProject()"
-          title="New Project (Clear Everything)"
-          aria-label="New Project"
-          class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors"
-        >
-          <FilePlus2 class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          @click="handleOpenClick"
-          title="Open Project (.json)"
-          aria-label="Open Project"
-          class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors"
-        >
-          <FolderOpen class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          @click="showAboutModalRef = true"
-          title="About KaraoCraft"
-          aria-label="About KaraoCraft"
-          class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors"
-        >
-          <Info class="w-4 h-4" />
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="project.newProject()"
+              aria-label="New Project"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+            >
+              <FilePlus2 class="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>New Project (Clear Everything)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="handleOpenClick"
+              aria-label="Open Project"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+            >
+              <FolderOpen class="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Open Project (.json)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="showAboutModalRef = true"
+              aria-label="About KaraoCraft"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+            >
+              <Info class="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>About KaraoCraft</TooltipContent>
+        </Tooltip>
       </div>
     </div>
 
     <!-- Editor Screen Header: Left Brand on Musical Staff + Song Badge + Actions (Slide 2 style) -->
     <div v-else class="w-full musical-staff-bg py-1 flex items-center justify-between gap-4 pl-14">
       <div class="flex items-center gap-4">
-        <button
-          type="button"
-          @click="handleBackToSetup"
-          class="bg-white/95 hover:bg-slate-50 px-3 py-1 rounded-xl border border-transparent hover:border-slate-200 flex items-center gap-2 transition-all group titlebar-no-drag"
-          title="Back to Song Setup"
-        >
-          <ArrowLeft class="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
-          <span class="text-2xl font-serif font-bold text-slate-900">𝄞</span>
-          <span class="text-3xl font-script italic font-bold text-slate-900 leading-none">
-            KaraoCraft
-          </span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="handleBackToSetup"
+              class="bg-white/95 hover:bg-slate-50 px-3 py-1 rounded-xl border border-transparent hover:border-slate-200 flex items-center gap-2 transition-all group titlebar-no-drag cursor-pointer"
+              aria-label="Back to Song Setup"
+            >
+              <ArrowLeft class="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
+              <span class="text-2xl font-serif font-bold text-slate-900">𝄞</span>
+              <span class="text-3xl font-script italic font-bold text-slate-900 leading-none">
+                KaraoCraft
+              </span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Back to Song Setup</TooltipContent>
+        </Tooltip>
 
         <div
           v-if="project.title || project.artist"
@@ -189,77 +210,89 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="flex items-center gap-2.5 bg-white/95 px-2 py-0.5 rounded-xl titlebar-no-drag">
-        <button
-          type="button"
-          @click="project.newProject()"
-          title="New Project (Clear Everything)"
-          aria-label="New Project"
-          class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors"
-        >
-          <FilePlus2 class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          @click="handleOpenClick"
-          title="Open Project (.json)"
-          aria-label="Open Project"
-          class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors"
-        >
-          <FolderOpen class="w-4 h-4" />
-        </button>
-
-        <!-- Split Save / Save As Button -->
-        <div ref="saveSplitRef" class="relative inline-flex items-stretch shadow-sm rounded-lg">
-          <button
-            type="button"
-            @click="handlePrimarySave"
-            :title="
-              project.projectFilePath
-                ? `Save to ${project.projectFilePath} (⌘S)`
-                : 'Save Project (⌘S)'
-            "
-            class="inline-flex items-center gap-1.5 bg-brand-purple hover:bg-brand-purpleHover text-white rounded-l-lg pl-3.5 pr-2.5 py-1.5 text-sm font-semibold transition-colors"
-          >
-            <Check v-if="project.projectSaveStatus" class="w-4 h-4 text-emerald-300" />
-            <Save v-else class="w-4 h-4" />
-            <span>{{ project.projectSaveStatus || 'Save Project' }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="showSaveMenu = !showSaveMenu"
-            title="More Save Options"
-            aria-label="Save Options Dropdown"
-            class="inline-flex items-center justify-center bg-brand-purple hover:bg-brand-purpleHover text-white border-l border-white/25 rounded-r-lg px-2 py-1.5 text-sm font-semibold transition-colors"
-          >
-            <ChevronDown class="w-4 h-4" />
-          </button>
-
-          <!-- Dropdown Menu -->
-          <div
-            v-if="showSaveMenu"
-            class="absolute right-0 top-full mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50 text-left"
-          >
+        <Tooltip>
+          <TooltipTrigger as-child>
             <button
               type="button"
-              @click="handleSaveAs"
-              class="w-full px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-purple-50 hover:text-brand-purple flex items-center justify-between transition-colors"
+              @click="project.newProject()"
+              aria-label="New Project"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer"
             >
-              <span class="flex items-center gap-2">
-                <FolderOpen class="w-4 h-4" />
-                <span>Save As…</span>
-              </span>
-              <span class="text-xs text-slate-400 font-mono">⇧⌘S</span>
+              <FilePlus2 class="w-4 h-4" />
             </button>
+          </TooltipTrigger>
+          <TooltipContent>New Project (Clear Everything)</TooltipContent>
+        </Tooltip>
 
-            <div
-              v-if="project.projectFilePath"
-              class="mt-1 pt-1.5 px-3.5 pb-1 border-t border-slate-100 text-[11px] text-slate-400 truncate"
-              :title="project.projectFilePath"
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="handleOpenClick"
+              aria-label="Open Project"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer"
             >
-              Path: {{ project.projectFilePath }}
-            </div>
-          </div>
+              <FolderOpen class="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Open Project (.json)</TooltipContent>
+        </Tooltip>
+
+        <!-- Split Save / Save As Button -->
+        <div class="relative inline-flex items-stretch shadow-sm rounded-lg">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                @click="handlePrimarySave"
+                class="inline-flex items-center gap-1.5 bg-brand-purple hover:bg-brand-purpleHover text-white rounded-l-lg pl-3.5 pr-2.5 py-1.5 text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <Check v-if="project.projectSaveStatus" class="w-4 h-4 text-emerald-300" />
+                <Save v-else class="w-4 h-4" />
+                <span>{{ project.projectSaveStatus || 'Save Project' }}</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {{
+                project.projectFilePath
+                  ? `Save to ${project.projectFilePath} (${formatShortcut('s')})`
+                  : `Save Project (${formatShortcut('s')})`
+              }}
+            </TooltipContent>
+          </Tooltip>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <button
+                type="button"
+                aria-label="More Save Options"
+                class="inline-flex items-center justify-center bg-brand-purple hover:bg-brand-purpleHover text-white border-l border-white/25 rounded-r-lg px-2 py-1.5 text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <ChevronDown class="w-4 h-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="w-64 rounded-xl p-1.5 bg-white border-slate-200 shadow-lg">
+              <DropdownMenuItem
+                @select="handleSaveAs"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+              >
+                <FolderOpen class="w-4 h-4 text-slate-500" />
+                <span>Save As…</span>
+                <DropdownMenuShortcut class="font-mono text-xs text-slate-400">
+                  {{ formatShortcut('s', { shift: true }) }}
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <template v-if="project.projectFilePath">
+                <DropdownMenuSeparator />
+                <div
+                  class="px-2.5 py-1.5 text-[11px] text-slate-400 truncate"
+                  :title="project.projectFilePath"
+                >
+                  Path: {{ project.projectFilePath }}
+                </div>
+              </template>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </div>
@@ -273,14 +306,19 @@ onBeforeUnmount(() => {
         <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
         <span>{{ project.projectFileError }}</span>
       </div>
-      <button
-        type="button"
-        @click="project.projectFileError = null"
-        class="text-red-500 hover:text-red-800 p-1 rounded-lg transition-colors"
-        title="Dismiss"
-      >
-        <X class="w-4 h-4" />
-      </button>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <button
+            type="button"
+            @click="project.projectFileError = null"
+            aria-label="Dismiss"
+            class="text-red-500 hover:text-red-800 p-1 rounded-lg transition-colors cursor-pointer"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>Dismiss</TooltipContent>
+      </Tooltip>
     </div>
   </header>
 </template>

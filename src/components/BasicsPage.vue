@@ -2,6 +2,11 @@
 import { ref, computed, nextTick, onUnmounted } from 'vue';
 import { useProjectStore } from '../stores/projectStore';
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {
   RefreshCw,
   Eraser,
   Upload,
@@ -635,55 +640,49 @@ function onSplitScroll(sourceIdx: number) {
 
             <div class="flex items-center gap-1.5">
               <!-- Sentence case -->
-              <div class="relative group">
-                <button
-                  type="button"
-                  @click="project.toSentenceCaseLyrics(project.activeLyricsTabIndex)"
-                  aria-label="Sentence case"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
-                >
-                  <CaseSensitive class="w-4 h-4" />
-                </button>
-                <div
-                  class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap shadow-md z-20"
-                >
-                  Sentence case
-                </div>
-              </div>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <button
+                    type="button"
+                    @click="project.toSentenceCaseLyrics(project.activeLyricsTabIndex)"
+                    aria-label="Sentence case"
+                    class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <CaseSensitive class="w-4 h-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Sentence case</TooltipContent>
+              </Tooltip>
 
               <!-- Uppercase -->
-              <div class="relative group">
-                <button
-                  type="button"
-                  @click="project.toUpperCaseLyrics(project.activeLyricsTabIndex)"
-                  aria-label="Uppercase"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
-                >
-                  <CaseUpper class="w-4 h-4" />
-                </button>
-                <div
-                  class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap shadow-md z-20"
-                >
-                  Uppercase
-                </div>
-              </div>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <button
+                    type="button"
+                    @click="project.toUpperCaseLyrics(project.activeLyricsTabIndex)"
+                    aria-label="Uppercase"
+                    class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <CaseUpper class="w-4 h-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Uppercase</TooltipContent>
+              </Tooltip>
 
               <!-- Remove [Tags] -->
-              <div class="relative group">
-                <button
-                  type="button"
-                  @click="project.stripSectionHeaders(project.activeLyricsTabIndex)"
-                  aria-label="Remove [Tags]"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Eraser class="w-4 h-4" />
-                </button>
-                <div
-                  class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-full right-0 mb-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap shadow-md z-20"
-                >
-                  Remove [Tags]
-                </div>
-              </div>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <button
+                    type="button"
+                    @click="project.stripSectionHeaders(project.activeLyricsTabIndex)"
+                    aria-label="Remove [Tags]"
+                    class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Eraser class="w-4 h-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Remove [Tags]</TooltipContent>
+              </Tooltip>
             </div>
           </div>
 
@@ -813,30 +812,45 @@ function onSplitScroll(sourceIdx: number) {
             </div>
 
             <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                @click="project.toSentenceCaseLyrics(idx)"
-                title="Sentence case"
-                class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
-              >
-                <CaseSensitive class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                @click="project.toUpperCaseLyrics(idx)"
-                title="Uppercase"
-                class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
-              >
-                <CaseUpper class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                @click="project.stripSectionHeaders(idx)"
-                title="Remove [Tags]"
-                class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
-              >
-                <Eraser class="w-3.5 h-3.5" />
-              </button>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <button
+                    type="button"
+                    @click="project.toSentenceCaseLyrics(idx)"
+                    aria-label="Sentence case"
+                    class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
+                  >
+                    <CaseSensitive class="w-3.5 h-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Sentence case</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <button
+                    type="button"
+                    @click="project.toUpperCaseLyrics(idx)"
+                    aria-label="Uppercase"
+                    class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
+                  >
+                    <CaseUpper class="w-3.5 h-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Uppercase</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <button
+                    type="button"
+                    @click="project.stripSectionHeaders(idx)"
+                    aria-label="Remove [Tags]"
+                    class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
+                  >
+                    <Eraser class="w-3.5 h-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Remove [Tags]</TooltipContent>
+              </Tooltip>
             </div>
           </div>
 

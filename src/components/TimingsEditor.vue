@@ -2,6 +2,19 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useProjectStore } from '../stores/projectStore';
 import { audioEngine } from '../services/audioEngine';
+import { formatShortcut } from '@/services/platform';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { Play, Pause, Minus, Plus, Undo2, Hand, Mic, Headphones } from '@lucide/vue';
 
 const props = defineProps<{
@@ -869,51 +882,78 @@ onUnmounted(() => {
     <div class="shrink-0 pt-1 flex items-center justify-between gap-4">
       <!-- Left Helpers: Undo + Tap Sync + Speed -->
       <div class="flex items-center gap-2">
-        <button
-          type="button"
-          :disabled="project.undoStack.length === 0"
-          @click="project.undo()"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-sm font-semibold text-slate-800 transition-colors"
-          title="Undo timing adjustment (⌘Z)"
-        >
-          <Undo2 class="w-4 h-4" />
-          <span>Undo</span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <span class="inline-flex">
+              <button
+                type="button"
+                :disabled="project.undoStack.length === 0"
+                @click="project.undo()"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-sm font-semibold text-slate-800 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Undo2 class="w-4 h-4" />
+                <span>Undo</span>
+              </button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>Undo timing adjustment ({{ formatShortcut('z') }})</TooltipContent>
+        </Tooltip>
 
-        <button
-          v-if="mode === 'line'"
-          type="button"
-          @click="project.tapSyncCurrentLine()"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sm font-semibold text-sky-950 transition-colors"
-          title="Press T while audio plays to stamp the selected line's start time"
-        >
-          <Hand class="w-4 h-4 text-sky-600" />
-          <span>Tap Start (T)</span>
-        </button>
+        <Tooltip v-if="mode === 'line'">
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="project.tapSyncCurrentLine()"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sm font-semibold text-sky-950 transition-colors cursor-pointer"
+            >
+              <Hand class="w-4 h-4 text-sky-600" />
+              <span>Tap Start (T)</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Press T while audio plays to stamp the selected line's start time</TooltipContent>
+        </Tooltip>
 
-        <select
-          :value="project.playbackRate"
-          @change="project.setPlaybackRate(Number(($event.target as HTMLSelectElement).value))"
-          class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-800 cursor-pointer"
-          title="Playback Speed"
-        >
-          <option :value="1">1.0× Speed</option>
-          <option :value="0.75">0.75× Slow</option>
-          <option :value="0.5">0.5× Half</option>
-        </select>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <div class="inline-flex">
+              <Select
+                :model-value="String(project.playbackRate)"
+                @update:model-value="(v) => { if (v != null) project.setPlaybackRate(Number(v)); }"
+              >
+                <SelectTrigger
+                  aria-label="Playback Speed"
+                  class="h-8.5 w-[130px] rounded-lg border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 cursor-pointer"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="rounded-xl">
+                  <SelectItem value="1" class="cursor-pointer">1.0× Speed</SelectItem>
+                  <SelectItem value="0.75" class="cursor-pointer">0.75× Slow</SelectItem>
+                  <SelectItem value="0.5" class="cursor-pointer">0.5× Half</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>Playback Speed</TooltipContent>
+        </Tooltip>
       </div>
 
       <!-- Center Play/Pause + Clock -->
       <div class="flex items-center gap-3">
-        <button
-          type="button"
-          @click="project.togglePlay()"
-          class="w-11 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center text-slate-900 shadow-2xs transition-colors cursor-pointer"
-          title="Play / Pause (Spacebar)"
-        >
-          <Pause v-if="project.isPlaying" class="w-5 h-5 fill-current" />
-          <Play v-else class="w-5 h-5 fill-current ml-0.5" />
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="project.togglePlay()"
+              aria-label="Play / Pause"
+              class="w-11 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center text-slate-900 shadow-2xs transition-colors cursor-pointer"
+            >
+              <Pause v-if="project.isPlaying" class="w-5 h-5 fill-current" />
+              <Play v-else class="w-5 h-5 fill-current ml-0.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Play / Pause (Spacebar)</TooltipContent>
+        </Tooltip>
 
         <span class="font-mono text-base font-semibold text-slate-700 min-w-[140px]">
           {{ formatClock(project.currentTime) }}
@@ -923,22 +963,32 @@ onUnmounted(() => {
 
       <!-- Right Zoom - / + Buttons (Slides 6 & 7) -->
       <div class="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden shadow-2xs">
-        <button
-          type="button"
-          @click="zoomBy(0.75)"
-          class="w-9 h-9 flex items-center justify-center hover:bg-slate-100 text-slate-900 border-r border-slate-300 transition-colors cursor-pointer"
-          title="Zoom Out Waveform"
-        >
-          <Minus class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          @click="zoomBy(1.33)"
-          class="w-9 h-9 flex items-center justify-center hover:bg-slate-100 text-slate-900 transition-colors cursor-pointer"
-          title="Zoom In Waveform"
-        >
-          <Plus class="w-4 h-4" />
-        </button>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="zoomBy(0.75)"
+              aria-label="Zoom Out Waveform"
+              class="w-9 h-9 flex items-center justify-center hover:bg-slate-100 text-slate-900 border-r border-slate-300 transition-colors cursor-pointer"
+            >
+              <Minus class="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Zoom Out Waveform</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="zoomBy(1.33)"
+              aria-label="Zoom In Waveform"
+              class="w-9 h-9 flex items-center justify-center hover:bg-slate-100 text-slate-900 transition-colors cursor-pointer"
+            >
+              <Plus class="w-4 h-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Zoom In Waveform</TooltipContent>
+        </Tooltip>
       </div>
     </div>
   </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useProjectStore } from '../stores/projectStore';
+import { formatShortcut } from '@/services/platform';
 import { RefreshCw, RotateCcw } from '@lucide/vue';
 import {
   Dialog,
@@ -53,7 +54,7 @@ const project = useProjectStore();
             <span>Reset Everything &amp; Re-Align Entire Song</span>
           </div>
           <p class="mt-1 text-sm text-slate-600 leading-relaxed pl-7">
-            Rebuilds Line Timings and Word Timings from scratch across all lyrics tabs using your current lyrics in Basics. (Undoable with ⌘Z)
+            Rebuilds Line Timings and Word Timings from scratch across all lyrics tabs using your current lyrics in Basics. (Undoable with {{ formatShortcut('z') }})
           </p>
         </button>
       </div>

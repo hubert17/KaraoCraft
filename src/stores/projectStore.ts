@@ -1,7 +1,11 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import {
+  invokeBackend,
+  isTauriRuntime,
+  listenBackend,
+  type PlatformUnlisten,
+} from '@/services/platform';
 import { audioEngine, base64ToFile, fileToBase64, type AudioMixMode } from '../services/audioEngine';
 import type { AudioSourceClassification } from '../services/audioClassifier';
 import {
@@ -128,7 +132,7 @@ export const useProjectStore = defineStore('project', () => {
   const showFirstRunSetupModal = showFirstRunSetupRef;
 
   // System Capabilities (Tauri backend)
-  const isTauriEnv = ref(typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window);
+  const isTauriEnv = ref(isTauriRuntime());
   const systemCaps = ref<SystemCapabilities>({
     ffmpegAvailable: false,
     ffmpegPath: null,
@@ -508,10 +512,10 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function detectSystemCapabilities(promptIfMissing = false) {
-    isTauriEnv.value = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    isTauriEnv.value = isTauriRuntime();
     if (!isTauriEnv.value) return;
     try {
-      const caps = await invoke<SystemCapabilities>('check_system_capabilities');
+      const caps = await invokeBackend<SystemCapabilities>('check_system_capabilities');
       systemCaps.value = caps;
       if (
         promptIfMissing &&
@@ -562,7 +566,7 @@ export const useProjectStore = defineStore('project', () => {
       rememberAudioPath(explicitPath);
     } else if (isTauriEnv.value) {
       try {
-        const resolved = await invoke<string | null>('resolve_local_audio_path', {
+        const resolved = await invokeBackend<string | null>('resolve_local_audio_path', {
           fileName: file.name,
           fileSize: file.size,
         });
@@ -632,7 +636,7 @@ export const useProjectStore = defineStore('project', () => {
       rememberAudioPath(explicitPath);
     } else if (isTauriEnv.value) {
       try {
-        const resolved = await invoke<string | null>('resolve_local_audio_path', {
+        const resolved = await invokeBackend<string | null>('resolve_local_audio_path', {
           fileName: file.name,
           fileSize: file.size,
         });
@@ -684,7 +688,7 @@ export const useProjectStore = defineStore('project', () => {
     if (track.isPrimary) return browseVocalFile();
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invoke<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
         prompt: `Select Vocal Stem for ${track.name}`,
         initialDir: track.vocalFilePath || vocalFilePath.value || lastAudioDir.value || null,
       });
@@ -890,7 +894,7 @@ export const useProjectStore = defineStore('project', () => {
         title.value.trim() ||
         null;
 
-      const res = await invoke<GenerateMelodyGuideResponse>('generate_melody_guide', {
+      const res = await invokeBackend<GenerateMelodyGuideResponse>('generate_melody_guide', {
         request: {
           vocalPath: directVocalPath,
           vocalBase64,
@@ -901,7 +905,7 @@ export const useProjectStore = defineStore('project', () => {
         },
       });
 
-      const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+      const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
         filePath: res.filePath,
         fileName: null,
       });
@@ -943,7 +947,7 @@ export const useProjectStore = defineStore('project', () => {
       rememberAudioPath(explicitPath);
     } else if (isTauriEnv.value) {
       try {
-        const resolved = await invoke<string | null>('resolve_local_audio_path', {
+        const resolved = await invokeBackend<string | null>('resolve_local_audio_path', {
           fileName: file.name,
           fileSize: file.size,
         });
@@ -972,7 +976,7 @@ export const useProjectStore = defineStore('project', () => {
       rememberAudioPath(explicitPath);
     } else if (isTauriEnv.value) {
       try {
-        const resolved = await invoke<string | null>('resolve_local_audio_path', {
+        const resolved = await invokeBackend<string | null>('resolve_local_audio_path', {
           fileName: file.name,
           fileSize: file.size,
         });
@@ -993,7 +997,7 @@ export const useProjectStore = defineStore('project', () => {
         !opts?.skipAutoDetectBacking
       ) {
         try {
-          const sibling = await invoke<LocalAudioFilePayload | null>(
+          const sibling = await invokeBackend<LocalAudioFilePayload | null>(
             'find_sibling_backing_vocal',
             {
               instrumentalPath: instrumentalFilePath.value,
@@ -1015,7 +1019,7 @@ export const useProjectStore = defineStore('project', () => {
   async function browseVocalFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invoke<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
         prompt: 'Select Song or Vocal Audio File',
         initialDir: vocalFilePath.value || lastAudioDir.value || null,
       });
@@ -1032,7 +1036,7 @@ export const useProjectStore = defineStore('project', () => {
     if (!isTauriEnv.value || !filePath.trim()) return false;
     audioError.value = null;
     try {
-      const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+      const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
         filePath: filePath.trim(),
         fileName: null,
       });
@@ -1049,7 +1053,7 @@ export const useProjectStore = defineStore('project', () => {
   async function browseInstrumentalFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invoke<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
         prompt: 'Select Instrumental Backing Track',
         initialDir: instrumentalFilePath.value || vocalFilePath.value || lastAudioDir.value || null,
       });
@@ -1065,7 +1069,7 @@ export const useProjectStore = defineStore('project', () => {
   async function browseBackingVocalFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invoke<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
         prompt: 'Select Backing Vocals Stem (Optional)',
         initialDir:
           backingVocalFilePath.value ||
@@ -1097,7 +1101,7 @@ export const useProjectStore = defineStore('project', () => {
       rememberImagePath(explicitPath);
     } else if (isTauriEnv.value) {
       try {
-        const resolved = await invoke<string | null>('resolve_local_audio_path', {
+        const resolved = await invokeBackend<string | null>('resolve_local_audio_path', {
           fileName: file.name,
           fileSize: file.size,
         });
@@ -1116,7 +1120,7 @@ export const useProjectStore = defineStore('project', () => {
   async function browseBgImageFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invoke<LocalAudioFilePayload | null>('open_image_dialog', {
+      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_image_dialog', {
         prompt: 'Select Background Image',
         initialDir: bgImageFilePath.value || lastImageDir.value || null,
       });
@@ -1275,7 +1279,7 @@ export const useProjectStore = defineStore('project', () => {
         const ext = targetVocal.name.split('.').pop() || 'mp3';
         const b64 = await fileToBase64(targetVocal);
         const lyricWords = parseRawLyrics(track.rawLyrics).flatMap((l) => l.words);
-        const resp = await invoke<MmsAlignmentResponse>('align_lyrics_mms', {
+        const resp = await invokeBackend<MmsAlignmentResponse>('align_lyrics_mms', {
           audioBase64: b64,
           audioExt: ext,
           lyricWords,
@@ -1422,15 +1426,15 @@ export const useProjectStore = defineStore('project', () => {
     submitProgress.value = 3;
     submitStatusMessage.value = `Extracting vocals (${tr.name})…`;
 
-    let unlistenSep: UnlistenFn | null = null;
+    let unlistenSep: PlatformUnlisten | null = null;
     try {
-      unlistenSep = await listen<SeparationProgressEvent>('separation-progress', (ev) => {
-        const pct = Math.max(0, Math.min(84, ev.payload.percent));
+      unlistenSep = await listenBackend<SeparationProgressEvent>('separation-progress', (payload) => {
+        const pct = Math.max(0, Math.min(84, payload.percent));
         if (pct > submitProgress.value) {
           submitProgress.value = pct;
         }
-        if (ev.payload.message) {
-          submitStatusMessage.value = ev.payload.message;
+        if (payload.message) {
+          submitStatusMessage.value = payload.message;
         }
       });
 
@@ -1442,7 +1446,7 @@ export const useProjectStore = defineStore('project', () => {
         title.value.trim() ||
         null;
 
-      const res = await invoke<SeparateStemsResponse>('separate_audio_stems', {
+      const res = await invokeBackend<SeparateStemsResponse>('separate_audio_stems', {
         request: {
           audioPath: directPath,
           audioBase64: b64,
@@ -1455,7 +1459,7 @@ export const useProjectStore = defineStore('project', () => {
       submitProgress.value = Math.max(submitProgress.value, 84);
       submitStatusMessage.value = 'Loading stems…';
 
-      const vocalPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+      const vocalPayload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
         filePath: res.vocalPath,
         fileName: null,
       });
@@ -1468,7 +1472,7 @@ export const useProjectStore = defineStore('project', () => {
       if (tr.isPrimary) {
         await selectVocalFile(leadVocalFile, vocalPayload.filePath, { skipClassify: true });
 
-        const instPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+        const instPayload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
           filePath: res.instrumentalPath,
           fileName: null,
         });
@@ -1482,7 +1486,7 @@ export const useProjectStore = defineStore('project', () => {
         });
 
         if (res.backingVocalPath) {
-          const bvPayload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+          const bvPayload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
             filePath: res.backingVocalPath,
             fileName: null,
           });
@@ -1866,7 +1870,7 @@ export const useProjectStore = defineStore('project', () => {
     if (isTauriEnv.value) {
       if (projectFilePath.value) {
         try {
-          const savedPath = await invoke<string>('write_project_file', {
+          const savedPath = await invokeBackend<string>('write_project_file', {
             filePath: projectFilePath.value,
             content,
           });
@@ -1896,7 +1900,7 @@ export const useProjectStore = defineStore('project', () => {
 
     if (isTauriEnv.value) {
       try {
-        const chosenPath = await invoke<string | null>('save_project_dialog', {
+        const chosenPath = await invokeBackend<string | null>('save_project_dialog', {
           defaultName,
           currentPath: projectFilePath.value,
           initialDir: lastProjectDir.value || null,
@@ -2044,7 +2048,7 @@ export const useProjectStore = defineStore('project', () => {
     // Reload vocal & instrumental stems from their original file paths in-place (without copying or moving)
     if (isTauriEnv.value && (vocalFilePath.value || vocalFileName.value)) {
       try {
-        const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
           filePath: vocalFilePath.value || null,
           fileName: vocalFileName.value || null,
         });
@@ -2062,7 +2066,7 @@ export const useProjectStore = defineStore('project', () => {
         const tr = tracks.value[tIdx];
         if (tr.isPrimary || (!tr.vocalFilePath && !tr.vocalFileName)) continue;
         try {
-          const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+          const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
             filePath: tr.vocalFilePath || null,
             fileName: tr.vocalFileName || null,
           });
@@ -2077,7 +2081,7 @@ export const useProjectStore = defineStore('project', () => {
 
     if (isTauriEnv.value && (data.instrumentalFilePath || data.instrumentalFileName)) {
       try {
-        const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
           filePath: data.instrumentalFilePath || null,
           fileName: data.instrumentalFileName || null,
         });
@@ -2090,7 +2094,7 @@ export const useProjectStore = defineStore('project', () => {
 
     if (isTauriEnv.value && (data.backingVocalFilePath || data.backingVocalFileName)) {
       try {
-        const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
           filePath: data.backingVocalFilePath || null,
           fileName: data.backingVocalFileName || null,
         });
@@ -2107,7 +2111,7 @@ export const useProjectStore = defineStore('project', () => {
       (data.melodyGuideFilePath || data.melodyGuideFileName)
     ) {
       try {
-        const payload = await invoke<LocalAudioFilePayload>('read_local_audio_file', {
+        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
           filePath: data.melodyGuideFilePath || null,
           fileName: data.melodyGuideFileName || null,
         });
@@ -2124,7 +2128,7 @@ export const useProjectStore = defineStore('project', () => {
 
     if (isTauriEnv.value && (data.bgImageFilePath || data.bgImageFileName)) {
       try {
-        const payload = await invoke<LocalAudioFilePayload>('read_local_image_file', {
+        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_image_file', {
           filePath: data.bgImageFilePath || null,
           fileName: data.bgImageFileName || null,
         });
@@ -2140,7 +2144,7 @@ export const useProjectStore = defineStore('project', () => {
     projectFileError.value = null;
     if (!isTauriEnv.value) return false;
     try {
-      const opened = await invoke<OpenedProjectFile | null>('open_project_dialog', {
+      const opened = await invokeBackend<OpenedProjectFile | null>('open_project_dialog', {
         initialDir: projectFilePath.value || lastProjectDir.value || null,
       });
       if (!opened) return true; // User cancelled dialog
@@ -2301,7 +2305,7 @@ export const useProjectStore = defineStore('project', () => {
       const outputFilename = `${baseTitle} (Karaoke ${quality}).mp4`;
 
       if (isTauriEnv.value) {
-        const res = await invoke<RenderMp4Response>('render_karaoke_mp4', {
+        const res = await invokeBackend<RenderMp4Response>('render_karaoke_mp4', {
           request: {
             assContent,
             audioPath: directAudioPath,
@@ -2341,7 +2345,7 @@ export const useProjectStore = defineStore('project', () => {
   async function revealLastMp4InFinder() {
     if (!lastExportedMp4Path.value || !isTauriEnv.value) return;
     try {
-      await invoke('reveal_in_finder', { path: lastExportedMp4Path.value });
+      await invokeBackend('reveal_in_finder', { path: lastExportedMp4Path.value });
     } catch {
       // Ignore
     }

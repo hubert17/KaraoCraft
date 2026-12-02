@@ -3,6 +3,19 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useProjectStore, type MelodyGuideStyle } from '../stores/projectStore';
 import KaraokeRenderer from './KaraokeRenderer.vue';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Slider } from '@/components/ui/slider';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {
   Play,
   Pause,
   Film,
@@ -19,7 +32,6 @@ import {
   X,
   Upload,
   SlidersHorizontal,
-  ChevronDown,
 } from '@lucide/vue';
 
 const project = useProjectStore();
@@ -80,24 +92,16 @@ function formatDb(db: number): string {
   return Number.isInteger(rounded) ? `${sign}${rounded} dB` : `${sign}${rounded.toFixed(1)} dB`;
 }
 
-function onInstrumentalGainInput(e: Event) {
-  const raw = Number((e.target as HTMLInputElement).value);
+function onInstrumentalGainChange(raw: number) {
   project.setInstrumentalGainDb(applyMagneticSnap(raw, INST_SNAP_STOPS, 0.3));
 }
 
-function onBackingGainInput(e: Event) {
-  const raw = Number((e.target as HTMLInputElement).value);
+function onBackingGainChange(raw: number) {
   project.setBackingVocalGainDb(applyMagneticSnap(raw, BACKING_SNAP_STOPS, 0.35));
 }
 
-function onMelodyGainInput(e: Event) {
-  const raw = Number((e.target as HTMLInputElement).value);
+function onMelodyGainChange(raw: number) {
   project.setMelodyGuideGainDb(applyMagneticSnap(raw, MELODY_SNAP_STOPS, 0.3));
-}
-
-function onMelodyStyleChange(e: Event) {
-  const val = (e.target as HTMLSelectElement).value as MelodyGuideStyle;
-  void project.setMelodyGuideStyle(val);
 }
 
 const melodyStyleLabel = computed(() =>
@@ -225,15 +229,20 @@ function onBgImageSelect(e: Event) {
         <!-- Player Scrubber & Transport Controls -->
         <div ref="transportControlsRef" class="w-full max-w-2xl mt-3 space-y-2.5">
           <div class="flex items-center gap-3">
-            <button
-              type="button"
-              @click="project.togglePlay()"
-              class="w-11 h-10 rounded-xl bg-brand-purple hover:bg-brand-purpleHover text-white flex items-center justify-center shadow-sm transition-colors cursor-pointer shrink-0"
-              title="Play / Pause Preview"
-            >
-              <Pause v-if="project.isPlaying" class="w-5 h-5 fill-current" />
-              <Play v-else class="w-5 h-5 fill-current ml-0.5" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  @click="project.togglePlay()"
+                  aria-label="Play / Pause Preview"
+                  class="w-11 h-10 rounded-xl bg-brand-purple hover:bg-brand-purpleHover text-white flex items-center justify-center shadow-sm transition-colors cursor-pointer shrink-0"
+                >
+                  <Pause v-if="project.isPlaying" class="w-5 h-5 fill-current" />
+                  <Play v-else class="w-5 h-5 fill-current ml-0.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Play / Pause Preview</TooltipContent>
+            </Tooltip>
 
             <input
               type="range"
@@ -257,17 +266,34 @@ function onBgImageSelect(e: Event) {
               <label for="lyrics-offset-select" class="text-sm font-semibold text-slate-600">
                 Lyrics Offset:
               </label>
-              <select
-                id="lyrics-offset-select"
-                :value="project.lyricsOffsetSec"
-                @change="project.lyricsOffsetSec = Number(($event.target as HTMLSelectElement).value)"
-                class="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple/30 cursor-pointer"
-                title="Shift all lyrics timings earlier (-) or later (+)"
-              >
-                <option v-for="opt in offsetOptions" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </option>
-              </select>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <div class="inline-flex">
+                    <Select
+                      :model-value="String(project.lyricsOffsetSec)"
+                      @update:model-value="(v) => { if (v != null) project.lyricsOffsetSec = Number(v); }"
+                    >
+                      <SelectTrigger
+                        id="lyrics-offset-select"
+                        class="h-9 w-[145px] rounded-lg border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 hover:border-slate-400 cursor-pointer"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent class="rounded-xl">
+                        <SelectItem
+                          v-for="opt in offsetOptions"
+                          :key="opt.value"
+                          :value="String(opt.value)"
+                          class="cursor-pointer"
+                        >
+                          {{ opt.label }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent>Shift all lyrics timings earlier (-) or later (+)</TooltipContent>
+              </Tooltip>
             </div>
 
             <div class="h-5 w-px bg-slate-300 mx-1.5"></div>
@@ -275,24 +301,26 @@ function onBgImageSelect(e: Event) {
             <span class="text-sm font-semibold text-slate-600 mr-1">Preview Audio:</span>
 
             <!-- Instrumental Only -->
-            <div class="relative group">
-              <button
-                type="button"
-                :disabled="!project.instrumentalFile"
-                @click="project.setMixMode('instrumental')"
-                class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                :class="
-                  project.mixMode === 'instrumental' && project.instrumentalFile
-                    ? 'bg-brand-purple text-white shadow-sm'
-                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
-                "
-                aria-label="Instrumental Only"
-              >
-                <Music class="w-4 h-4" />
-              </button>
-              <div
-                class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-sm z-30"
-              >
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <span class="inline-flex">
+                  <button
+                    type="button"
+                    :disabled="!project.instrumentalFile"
+                    @click="project.setMixMode('instrumental')"
+                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    :class="
+                      project.mixMode === 'instrumental' && project.instrumentalFile
+                        ? 'bg-brand-purple text-white shadow-sm'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    "
+                    aria-label="Instrumental Only"
+                  >
+                    <Music class="w-4 h-4" />
+                  </button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
                 {{
                   project.instrumentalFile
                     ? project.backingVocalFile
@@ -300,33 +328,35 @@ function onBgImageSelect(e: Event) {
                       : 'Instrumental Only'
                     : 'Instrumental Only (attach track below)'
                 }}
-              </div>
-            </div>
+              </TooltipContent>
+            </Tooltip>
 
             <!-- Melody Guide Mix (Instrumental + Melody Guide) -->
-            <div class="relative group">
-              <button
-                type="button"
-                :disabled="
-                  !project.instrumentalFile ||
-                  !project.melodyGuideFile ||
-                  project.isGeneratingMelodyGuide
-                "
-                @click="project.setMixMode('melody')"
-                class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                :class="
-                  project.mixMode === 'melody' && project.instrumentalFile && project.melodyGuideFile
-                    ? 'bg-brand-purple text-white shadow-sm'
-                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
-                "
-                aria-label="Melody Guide Mix"
-              >
-                <Loader2 v-if="project.isGeneratingMelodyGuide" class="w-4 h-4 animate-spin" />
-                <AudioLines v-else class="w-4 h-4" />
-              </button>
-              <div
-                class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-sm z-30"
-              >
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <span class="inline-flex">
+                  <button
+                    type="button"
+                    :disabled="
+                      !project.instrumentalFile ||
+                      !project.melodyGuideFile ||
+                      project.isGeneratingMelodyGuide
+                    "
+                    @click="project.setMixMode('melody')"
+                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    :class="
+                      project.mixMode === 'melody' && project.instrumentalFile && project.melodyGuideFile
+                        ? 'bg-brand-purple text-white shadow-sm'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    "
+                    aria-label="Melody Guide Mix"
+                  >
+                    <Loader2 v-if="project.isGeneratingMelodyGuide" class="w-4 h-4 animate-spin" />
+                    <AudioLines v-else class="w-4 h-4" />
+                  </button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
                 {{
                   project.isGeneratingMelodyGuide
                     ? 'Generating Melody Guide…'
@@ -336,57 +366,57 @@ function onBgImageSelect(e: Event) {
                         ? `Melody Guide Mix (${melodyStyleLabel})`
                         : 'Melody Guide Mix (select Flute or Synth below)'
                 }}
-              </div>
-            </div>
+              </TooltipContent>
+            </Tooltip>
 
             <!-- Guide Mix (Both) -->
-            <div class="relative group">
-              <button
-                type="button"
-                :disabled="!project.instrumentalFile"
-                @click="project.setMixMode('mix')"
-                class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                :class="
-                  project.mixMode === 'mix' && project.instrumentalFile
-                    ? 'bg-brand-purple text-white shadow-sm'
-                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
-                "
-                aria-label="Guide Mix (Both)"
-              >
-                <Headphones class="w-4 h-4" />
-              </button>
-              <div
-                class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-sm z-30"
-              >
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <span class="inline-flex">
+                  <button
+                    type="button"
+                    :disabled="!project.instrumentalFile"
+                    @click="project.setMixMode('mix')"
+                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    :class="
+                      project.mixMode === 'mix' && project.instrumentalFile
+                        ? 'bg-brand-purple text-white shadow-sm'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    "
+                    aria-label="Guide Mix (Both)"
+                  >
+                    <Headphones class="w-4 h-4" />
+                  </button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
                 {{
                   project.instrumentalFile
                     ? 'Guide Mix (Both)'
                     : 'Guide Mix (attach track below)'
                 }}
-              </div>
-            </div>
+              </TooltipContent>
+            </Tooltip>
 
             <!-- Vocal Stem Only -->
-            <div class="relative group">
-              <button
-                type="button"
-                @click="project.setMixMode('vocal')"
-                class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
-                :class="
-                  project.mixMode === 'vocal' || !project.instrumentalFile
-                    ? 'bg-brand-purple text-white shadow-sm'
-                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
-                "
-                aria-label="Vocal Stem Only"
-              >
-                <Mic class="w-4 h-4" />
-              </button>
-              <div
-                class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-sm z-30"
-              >
-                Vocal Stem Only
-              </div>
-            </div>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  @click="project.setMixMode('vocal')"
+                  class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                  :class="
+                    project.mixMode === 'vocal' || !project.instrumentalFile
+                      ? 'bg-brand-purple text-white shadow-sm'
+                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                  "
+                  aria-label="Vocal Stem Only"
+                >
+                  <Mic class="w-4 h-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Vocal Stem Only</TooltipContent>
+            </Tooltip>
 
             <div class="h-5 w-px bg-slate-300 mx-1.5"></div>
 
@@ -400,47 +430,45 @@ function onBgImageSelect(e: Event) {
             />
 
             <!-- Add / Change Image Background Button -->
-            <div class="relative group">
-              <button
-                type="button"
-                @click="handleBrowseBgImage"
-                class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
-                :class="
-                  project.bgImageDataUrl
-                    ? 'bg-brand-purple text-white shadow-sm'
-                    : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
-                "
-                aria-label="Add Image Background"
-              >
-                <ImagePlus class="w-4 h-4" />
-              </button>
-              <div
-                class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-sm z-30"
-              >
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  @click="handleBrowseBgImage"
+                  class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                  :class="
+                    project.bgImageDataUrl
+                      ? 'bg-brand-purple text-white shadow-sm'
+                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                  "
+                  aria-label="Add Image Background"
+                >
+                  <ImagePlus class="w-4 h-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
                 {{
                   project.bgImageFileName
                     ? `Background: ${project.bgImageFileName} (Click to change)`
                     : 'Add Image Background'
                 }}
-              </div>
-            </div>
+              </TooltipContent>
+            </Tooltip>
 
             <!-- Clear Image Background Button (when active) -->
-            <div v-if="project.bgImageDataUrl" class="relative group">
-              <button
-                type="button"
-                @click="project.selectBgImageFile(null)"
-                class="w-9 h-9 rounded-lg bg-white border border-slate-300 text-slate-500 hover:text-red-600 hover:border-red-300 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="Remove Image Background"
-              >
-                <X class="w-4 h-4" />
-              </button>
-              <div
-                class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-sm z-30"
-              >
-                Remove Image Background
-              </div>
-            </div>
+            <Tooltip v-if="project.bgImageDataUrl">
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  @click="project.selectBgImageFile(null)"
+                  class="w-9 h-9 rounded-lg bg-white border border-slate-300 text-slate-500 hover:text-red-600 hover:border-red-300 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
+                  aria-label="Remove Image Background"
+                >
+                  <X class="w-4 h-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Remove Image Background</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -622,24 +650,27 @@ function onBgImageSelect(e: Event) {
               <!-- Melody Guide Selector stacked cleanly right below Backing Vocals -->
               <div class="space-y-1.5">
                 <div class="flex items-center gap-2">
-                  <div class="relative flex-1 min-w-0">
-                    <AudioLines
-                      class="w-4 h-4 text-brand-purple absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    />
-                    <select
-                      :value="project.melodyGuideStyle"
+                  <div class="flex-1 min-w-0">
+                    <Select
+                      :model-value="project.melodyGuideStyle"
                       :disabled="project.isGeneratingMelodyGuide || !project.vocalFile"
-                      @change="onMelodyStyleChange"
-                      aria-label="Melody Guide Instrument"
-                      class="appearance-none w-full rounded-xl border border-slate-300 bg-white pl-9 pr-8 py-2 text-sm font-semibold text-slate-800 hover:border-purple-300 focus:outline-none focus:ring-2 focus:ring-brand-purple/30 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                      @update:model-value="(v) => { if (v) void project.setMelodyGuideStyle(String(v) as MelodyGuideStyle); }"
                     >
-                      <option value="none">No Melody Guide</option>
-                      <option value="flute">Flute Melody Guide</option>
-                      <option value="synth">Synth Melody Guide</option>
-                    </select>
-                    <ChevronDown
-                      class="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    />
+                      <SelectTrigger
+                        aria-label="Melody Guide Instrument"
+                        class="w-full h-9 rounded-xl border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:border-purple-300 cursor-pointer"
+                      >
+                        <div class="flex items-center gap-2 min-w-0">
+                          <AudioLines class="w-4 h-4 text-brand-purple shrink-0" />
+                          <SelectValue />
+                        </div>
+                      </SelectTrigger>
+                      <SelectContent class="rounded-xl">
+                        <SelectItem value="none" class="cursor-pointer">No Melody Guide</SelectItem>
+                        <SelectItem value="flute" class="cursor-pointer">Flute Melody Guide</SelectItem>
+                        <SelectItem value="synth" class="cursor-pointer">Synth Melody Guide</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <span
@@ -649,13 +680,16 @@ function onBgImageSelect(e: Event) {
                     <Loader2 class="w-3.5 h-3.5 animate-spin" />
                     <span>Generating…</span>
                   </span>
-                  <span
-                    v-else-if="project.melodyGuideFile && project.melodyGuideStyle !== 'none'"
-                    class="text-[11px] font-mono font-bold px-2 py-1 rounded-lg bg-purple-100 text-brand-purple shrink-0"
-                    title="Melody Guide Gain (adjust in Gain tab)"
-                  >
-                    {{ formatDb(project.melodyGuideGainDb) }}
-                  </span>
+                  <Tooltip v-else-if="project.melodyGuideFile && project.melodyGuideStyle !== 'none'">
+                    <TooltipTrigger as-child>
+                      <span
+                        class="text-[11px] font-mono font-bold px-2 py-1 rounded-lg bg-purple-100 text-brand-purple shrink-0 cursor-default"
+                      >
+                        {{ formatDb(project.melodyGuideGainDb) }}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>Melody Guide Gain (adjust in Gain tab)</TooltipContent>
+                  </Tooltip>
                 </div>
 
                 <div
@@ -671,39 +705,44 @@ function onBgImageSelect(e: Event) {
           <!-- PANEL B: Gain Sliders View -->
           <div v-else class="space-y-2.5">
             <!-- Instrumental Gain Slider (-6 dB to +6 dB) -->
-            <div class="space-y-1">
+            <div class="space-y-1.5">
               <div class="flex items-center justify-between">
                 <label class="text-xs font-bold uppercase tracking-wider text-slate-700">
                   Instrumental Gain
                 </label>
-                <button
-                  type="button"
-                  @click="project.setInstrumentalGainDb(0)"
-                  class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
-                  :class="
-                    project.instrumentalGainDb >= 3
-                      ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
-                      : Math.abs(project.instrumentalGainDb) >= 0.05
-                        ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  "
-                  :title="
-                    project.instrumentalGainDb >= 3
-                      ? 'Clipping protection active (≥ +3 dB) · Click to reset to 0 dB'
-                      : 'Click to reset to 0 dB'
-                  "
-                >
-                  {{ formatDb(project.instrumentalGainDb) }}
-                </button>
+                <Tooltip>
+                  <TooltipTrigger as-child>
+                    <button
+                      type="button"
+                      @click="project.setInstrumentalGainDb(0)"
+                      class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                      :class="
+                        project.instrumentalGainDb >= 3
+                          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          : Math.abs(project.instrumentalGainDb) >= 0.05
+                            ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      "
+                    >
+                      {{ formatDb(project.instrumentalGainDb) }}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {{
+                      project.instrumentalGainDb >= 3
+                        ? 'Clipping protection active (≥ +3 dB) · Click to reset to 0 dB'
+                        : 'Click to reset to 0 dB'
+                    }}
+                  </TooltipContent>
+                </Tooltip>
               </div>
-              <input
-                type="range"
-                min="-6"
-                max="6"
-                step="0.1"
-                :value="project.instrumentalGainDb"
-                @input="onInstrumentalGainInput"
-                class="w-full h-2 rounded-lg accent-brand-purple cursor-pointer"
+              <Slider
+                :model-value="[project.instrumentalGainDb]"
+                :min="-6"
+                :max="6"
+                :step="0.1"
+                aria-label="Instrumental Gain"
+                @update:model-value="(vals) => { if (vals && vals.length > 0) onInstrumentalGainChange(vals[0]); }"
               />
               <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
                 <button
@@ -726,42 +765,46 @@ function onBgImageSelect(e: Event) {
             </div>
 
             <!-- Backing Vocals Gain Slider (-12 dB to +6 dB) -->
-            <div class="space-y-1" :class="{ 'opacity-45': !project.backingVocalFile }">
+            <div class="space-y-1.5" :class="{ 'opacity-45': !project.backingVocalFile }">
               <div class="flex items-center justify-between">
                 <label class="text-xs font-bold uppercase tracking-wider text-slate-700">
                   Backing Vocals Gain
                 </label>
-                <button
-                  v-if="project.backingVocalFile"
-                  type="button"
-                  @click="project.setBackingVocalGainDb(0)"
-                  class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
-                  :class="
-                    project.backingVocalGainDb >= 3
-                      ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
-                      : Math.abs(project.backingVocalGainDb) >= 0.05
-                        ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  "
-                  :title="
-                    project.backingVocalGainDb >= 3
-                      ? 'Clipping protection active (≥ +3 dB) · Click to reset to 0 dB'
-                      : 'Click to reset to 0 dB'
-                  "
-                >
-                  {{ formatDb(project.backingVocalGainDb) }}
-                </button>
+                <Tooltip v-if="project.backingVocalFile">
+                  <TooltipTrigger as-child>
+                    <button
+                      type="button"
+                      @click="project.setBackingVocalGainDb(0)"
+                      class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                      :class="
+                        project.backingVocalGainDb >= 3
+                          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          : Math.abs(project.backingVocalGainDb) >= 0.05
+                            ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      "
+                    >
+                      {{ formatDb(project.backingVocalGainDb) }}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {{
+                      project.backingVocalGainDb >= 3
+                        ? 'Clipping protection active (≥ +3 dB) · Click to reset to 0 dB'
+                        : 'Click to reset to 0 dB'
+                    }}
+                  </TooltipContent>
+                </Tooltip>
                 <span v-else class="text-[11px] font-medium text-slate-400">Not attached</span>
               </div>
-              <input
-                type="range"
-                min="-12"
-                max="6"
-                step="0.1"
+              <Slider
+                :model-value="[project.backingVocalGainDb]"
+                :min="-12"
+                :max="6"
+                :step="0.1"
                 :disabled="!project.backingVocalFile"
-                :value="project.backingVocalGainDb"
-                @input="onBackingGainInput"
-                class="w-full h-2 rounded-lg accent-brand-purple cursor-pointer disabled:cursor-not-allowed"
+                aria-label="Backing Vocals Gain"
+                @update:model-value="(vals) => { if (vals && vals.length > 0) onBackingGainChange(vals[0]); }"
               />
               <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
                 <button
@@ -786,7 +829,7 @@ function onBgImageSelect(e: Event) {
 
             <!-- Melody Guide Gain Slider (-9 dB to +3 dB, default -3 dB = barely audible) -->
             <div
-              class="space-y-1"
+              class="space-y-1.5"
               :class="{
                 'opacity-45': !project.melodyGuideFile || project.melodyGuideStyle === 'none',
               }"
@@ -795,33 +838,35 @@ function onBgImageSelect(e: Event) {
                 <label class="text-xs font-bold uppercase tracking-wider text-slate-700">
                   Melody Guide Gain
                 </label>
-                <button
-                  v-if="project.melodyGuideFile && project.melodyGuideStyle !== 'none'"
-                  type="button"
-                  @click="project.setMelodyGuideGainDb(-3)"
-                  class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
-                  :class="
-                    project.melodyGuideGainDb >= 3
-                      ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
-                      : Math.abs(project.melodyGuideGainDb - -3) >= 0.05
-                        ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  "
-                  title="Default subtle guide (-3 dB) · Click to reset"
-                >
-                  {{ formatDb(project.melodyGuideGainDb) }}
-                </button>
+                <Tooltip v-if="project.melodyGuideFile && project.melodyGuideStyle !== 'none'">
+                  <TooltipTrigger as-child>
+                    <button
+                      type="button"
+                      @click="project.setMelodyGuideGainDb(-3)"
+                      class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                      :class="
+                        project.melodyGuideGainDb >= 3
+                          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          : Math.abs(project.melodyGuideGainDb - -3) >= 0.05
+                            ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      "
+                    >
+                      {{ formatDb(project.melodyGuideGainDb) }}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Default subtle guide (-3 dB) · Click to reset</TooltipContent>
+                </Tooltip>
                 <span v-else class="text-[11px] font-medium text-slate-400">Off</span>
               </div>
-              <input
-                type="range"
-                min="-9"
-                max="3"
-                step="0.1"
+              <Slider
+                :model-value="[project.melodyGuideGainDb]"
+                :min="-9"
+                :max="3"
+                :step="0.1"
                 :disabled="!project.melodyGuideFile || project.melodyGuideStyle === 'none'"
-                :value="project.melodyGuideGainDb"
-                @input="onMelodyGainInput"
-                class="w-full h-2 rounded-lg accent-brand-purple cursor-pointer disabled:cursor-not-allowed"
+                aria-label="Melody Guide Gain"
+                @update:model-value="(vals) => { if (vals && vals.length > 0) onMelodyGainChange(vals[0]); }"
               />
               <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
                 <button
@@ -864,43 +909,52 @@ function onBgImageSelect(e: Event) {
             <!-- Resolution -->
             <div>
               <label class="block text-sm font-semibold text-slate-700 mb-1.5">Resolution</label>
-              <select
-                v-model="renderQuality"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-medium text-slate-900"
-              >
-                <option value="1080p">1080p Full HD (Recommended)</option>
-                <option value="720p">720p Fast Render</option>
-              </select>
+              <Select v-model="renderQuality">
+                <SelectTrigger class="w-full h-11 rounded-xl border-slate-300 bg-white px-3.5 text-base font-medium text-slate-900 cursor-pointer">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="rounded-xl">
+                  <SelectItem value="1080p" class="cursor-pointer">1080p Full HD (Recommended)</SelectItem>
+                  <SelectItem value="720p" class="cursor-pointer">720p Fast Render</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <!-- Export Audio Source -->
             <div>
               <label class="block text-sm font-semibold text-slate-700 mb-1.5">Audio Track in Video</label>
-              <select
-                v-model="exportAudioChoice"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-medium text-slate-900"
-              >
-                <option
-                  v-if="project.instrumentalFile && project.melodyGuideFile && melodyStyleLabel"
-                  value="melody"
-                >
-                  {{
-                    project.backingVocalFile
-                      ? `Instrumental + Backing + ${melodyStyleLabel} Guide`
-                      : `Instrumental + ${melodyStyleLabel} Guide (Karaoke)`
-                  }}
-                </option>
-                <option v-if="project.instrumentalFile" value="instrumental">
-                  {{
-                    project.backingVocalFile
-                      ? 'Instrumental + Backing Vocals (Karaoke)'
-                      : 'Instrumental Stem (Pure Karaoke)'
-                  }}
-                </option>
-                <option value="vocal">
-                  Vocal Stem ({{ project.vocalFileName || 'Current Track' }})
-                </option>
-              </select>
+              <Select v-model="exportAudioChoice">
+                <SelectTrigger class="w-full h-11 rounded-xl border-slate-300 bg-white px-3.5 text-base font-medium text-slate-900 cursor-pointer">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="rounded-xl">
+                  <SelectItem
+                    v-if="project.instrumentalFile && project.melodyGuideFile && melodyStyleLabel"
+                    value="melody"
+                    class="cursor-pointer"
+                  >
+                    {{
+                      project.backingVocalFile
+                        ? `Instrumental + Backing + ${melodyStyleLabel} Guide`
+                        : `Instrumental + ${melodyStyleLabel} Guide (Karaoke)`
+                    }}
+                  </SelectItem>
+                  <SelectItem
+                    v-if="project.instrumentalFile"
+                    value="instrumental"
+                    class="cursor-pointer"
+                  >
+                    {{
+                      project.backingVocalFile
+                        ? 'Instrumental + Backing Vocals (Karaoke)'
+                        : 'Instrumental Stem (Pure Karaoke)'
+                    }}
+                  </SelectItem>
+                  <SelectItem value="vocal" class="cursor-pointer">
+                    Vocal Stem ({{ project.vocalFileName || 'Current Track' }})
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

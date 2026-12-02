@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import {
+  invokeBackend,
+  listenBackend,
+  type PlatformUnlisten,
+} from '@/services/platform';
 import {
   useProjectStore,
   showFirstRunSetupRef,
@@ -34,18 +37,14 @@ const progressMessage = ref('');
 const installError = ref<string | null>(null);
 const installCompleted = ref(false);
 
-let unlistenProgress: UnlistenFn | null = null;
+let unlistenProgress: PlatformUnlisten | null = null;
 
 onMounted(async () => {
   if (project.isTauriEnv) {
-    try {
-      unlistenProgress = await listen<SetupProgressEvent>('setup-progress', (event) => {
-        progressPercent.value = event.payload.percent;
-        progressMessage.value = event.payload.message;
-      });
-    } catch {
-      // Ignore outside Tauri
-    }
+    unlistenProgress = await listenBackend<SetupProgressEvent>('setup-progress', (payload) => {
+      progressPercent.value = payload.percent;
+      progressMessage.value = payload.message;
+    });
   }
 });
 
@@ -61,7 +60,7 @@ async function startAutoInstall() {
   progressMessage.value = 'Starting one-click KaraoCraft setup...';
 
   try {
-    const caps = await invoke<SystemCapabilities>('install_runtime_dependencies');
+    const caps = await invokeBackend<SystemCapabilities>('install_runtime_dependencies');
     project.systemCaps = caps;
     progressPercent.value = 100;
     progressMessage.value = 'All AI & video engines are ready!';

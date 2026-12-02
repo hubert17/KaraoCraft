@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { useProjectStore, showAboutModalRef, showFirstRunSetupRef } from '../stores/projectStore';
+import { showAboutModalRef, showFirstRunSetupRef } from '../stores/projectStore';
+import { openExternalUrl } from '@/services/platform';
 import { ExternalLink, Heart, Cpu, Film, Sparkles, Layers, Code2, Download } from '@lucide/vue';
 import {
   Dialog,
@@ -12,20 +12,11 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
-const project = useProjectStore();
 const showAboutModal = showAboutModalRef;
 const REPO_URL = 'https://github.com/hubert17/KaraoCraft';
 
-async function openExternal(url: string) {
-  if (project.isTauriEnv) {
-    try {
-      await openUrl(url);
-      return;
-    } catch {
-      // Fall back to window.open
-    }
-  }
-  window.open(url, '_blank', 'noopener,noreferrer');
+function openExternal(url: string) {
+  void openExternalUrl(url);
 }
 </script>
 
