@@ -11,6 +11,7 @@ import VideoExportPage from './components/VideoExportPage.vue';
 import ResyncModal from './components/ResyncModal.vue';
 import AboutModal from './components/AboutModal.vue';
 import FirstRunSetupModal from './components/FirstRunSetupModal.vue';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 const project = useProjectStore();
 
@@ -20,7 +21,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="h-screen w-screen flex flex-col bg-white text-slate-900 overflow-hidden">
+  <TooltipProvider :delay-duration="300">
+    <div class="h-screen w-screen flex flex-col bg-white text-slate-900 overflow-hidden">
     <!-- Top Musical Staff Header -->
     <HeaderBar />
 
@@ -44,5 +46,6 @@ onMounted(() => {
     <ResyncModal />
     <AboutModal />
     <FirstRunSetupModal />
-  </div>
+    </div>
+  </TooltipProvider>
 </template>

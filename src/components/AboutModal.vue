@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useProjectStore, showAboutModalRef, showFirstRunSetupRef } from '../stores/projectStore';
-import { X, ExternalLink, Heart, Cpu, Film, Sparkles, Code2, Download } from '@lucide/vue';
+import { ExternalLink, Heart, Cpu, Film, Sparkles, Code2, Download } from '@lucide/vue';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 
 const project = useProjectStore();
 const showAboutModal = showAboutModalRef;
@@ -21,39 +30,27 @@ async function openExternal(url: string) {
 </script>
 
 <template>
-  <div
-    v-if="showAboutModal"
-    class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-6"
-    @click.self="showAboutModal = false"
-  >
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full p-7 text-slate-900 max-h-[90vh] overflow-y-auto">
+  <Dialog :open="showAboutModal" @update:open="showAboutModal = $event">
+    <DialogContent class="sm:max-w-xl max-h-[90vh] overflow-y-auto p-7 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0">
       <!-- Header -->
-      <div class="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
+      <DialogHeader class="pb-4 border-b border-slate-200 text-left pr-8 gap-0">
         <div class="flex items-baseline gap-2">
           <span class="text-4xl font-serif font-bold text-slate-900">𝄞</span>
           <div>
             <div class="flex items-center gap-2.5">
-              <h2 class="text-3xl font-script italic font-bold text-slate-900 leading-none">
+              <DialogTitle class="text-3xl font-script italic font-bold text-slate-900 leading-none">
                 KaraoCraft
-              </h2>
+              </DialogTitle>
               <span class="text-xs font-bold uppercase tracking-wider bg-purple-100 text-brand-purple px-2.5 py-0.5 rounded-full">
                 v0.5.0
               </span>
             </div>
-            <p class="text-sm text-slate-500 mt-1">
+            <DialogDescription class="text-sm text-slate-500 mt-1">
               Studio-Grade macOS Karaoke Video Creator &amp; AI Phonetic Lyrics Aligner
-            </p>
+            </DialogDescription>
           </div>
         </div>
-
-        <button
-          type="button"
-          @click="showAboutModal = false"
-          class="p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-        >
-          <X class="w-5 h-5" />
-        </button>
-      </div>
+      </DialogHeader>
 
       <!-- Creator & GitHub Repo -->
       <div class="mt-5 bg-purple-50/70 border border-purple-200/80 rounded-xl p-4 flex items-center justify-between gap-4">
@@ -67,14 +64,14 @@ async function openExternal(url: string) {
           </div>
         </div>
 
-        <button
+        <Button
           type="button"
           @click="openExternal(REPO_URL)"
-          class="shrink-0 inline-flex items-center gap-1.5 bg-brand-purple hover:bg-brand-purpleHover text-white text-sm font-semibold px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
+          class="shrink-0 bg-brand-purple hover:bg-brand-purpleHover text-white text-sm font-semibold px-4 py-2 h-auto rounded-xl shadow-xs"
         >
           <span>GitHub Repository</span>
           <ExternalLink class="w-4 h-4" />
-        </button>
+        </Button>
       </div>
 
       <!-- Credits: AI Models, Audio/Video Tools & Libraries -->
@@ -119,7 +116,7 @@ async function openExternal(url: string) {
             <div>
               <strong class="text-slate-900">Application Framework &amp; UI:</strong>
               <div class="text-slate-600 text-xs mt-0.5 leading-relaxed">
-                Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>Vue 3</strong>, <strong>Pinia</strong>, <strong>TypeScript</strong>, <strong>Tailwind CSS</strong>, and <strong>Lucide Icons</strong>.
+                Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>Vue 3</strong>, <strong>Pinia</strong>, <strong>TypeScript</strong>, <strong>Reka UI</strong>, <strong>shadcn-vue</strong>, <strong>Tailwind CSS</strong>, and <strong>Lucide Icons</strong>.
               </div>
             </div>
           </div>
@@ -127,7 +124,7 @@ async function openExternal(url: string) {
       </div>
 
       <!-- Footer -->
-      <div class="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+      <DialogFooter class="mt-6 pt-4 border-t border-slate-200 flex-row items-center justify-between sm:justify-between text-xs text-slate-500">
         <div class="flex items-center gap-3">
           <button
             type="button"
@@ -148,14 +145,15 @@ async function openExternal(url: string) {
             <span>Setup / Verify Engines</span>
           </button>
         </div>
-        <button
+        <Button
           type="button"
+          variant="secondary"
           @click="showAboutModal = false"
-          class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-sm px-5 py-2 rounded-xl transition-colors"
+          class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-sm px-5 py-2 h-auto rounded-xl"
         >
           Close
-        </button>
-      </div>
-    </div>
-  </div>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

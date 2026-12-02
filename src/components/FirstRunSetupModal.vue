@@ -7,7 +7,17 @@ import {
   showFirstRunSetupRef,
   type SystemCapabilities,
 } from '../stores/projectStore';
-import { CheckCircle2, Download, Loader2, AlertCircle, Sparkles, X } from '@lucide/vue';
+import { CheckCircle2, Download, Loader2, AlertCircle, Sparkles } from '@lucide/vue';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 
 interface SetupProgressEvent {
   step: string;
@@ -68,37 +78,30 @@ async function startAutoInstall() {
 </script>
 
 <template>
-  <div
-    v-if="showModal"
-    class="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-6"
-    @click.self="!isInstalling && (showModal = false)"
+  <Dialog
+    :open="showModal"
+    @update:open="(val) => { if (!isInstalling) showModal = val; }"
   >
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-7 text-slate-900">
-      <div class="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
-        <div>
-          <div class="inline-flex items-center gap-1.5 text-brand-purple font-bold text-xs uppercase tracking-wider mb-1">
-            <Sparkles class="w-4 h-4" />
-            <span>First-Run Studio Setup</span>
-          </div>
-          <h2 class="text-2xl font-bold text-slate-900">
-            Install AI Sync &amp; Video Engines
-          </h2>
+    <DialogContent
+      :show-close-button="!isInstalling"
+      class="sm:max-w-lg p-7 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0"
+      @interact-outside="(e) => { if (isInstalling) e.preventDefault(); }"
+      @escape-key-down="(e) => { if (isInstalling) e.preventDefault(); }"
+    >
+      <DialogHeader class="pb-4 border-b border-slate-200 text-left pr-8 gap-0">
+        <div class="inline-flex items-center gap-1.5 text-brand-purple font-bold text-xs uppercase tracking-wider mb-1">
+          <Sparkles class="w-4 h-4" />
+          <span>First-Run Studio Setup</span>
         </div>
-
-        <button
-          v-if="!isInstalling"
-          type="button"
-          @click="showModal = false"
-          class="p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-        >
-          <X class="w-5 h-5" />
-        </button>
-      </div>
+        <DialogTitle class="text-2xl font-bold text-slate-900">
+          Install AI Sync &amp; Video Engines
+        </DialogTitle>
+      </DialogHeader>
 
       <div class="mt-4 space-y-4 text-sm text-slate-600 leading-relaxed">
-        <p>
+        <DialogDescription class="text-sm text-slate-600 leading-relaxed">
           To automatically extract vocals &amp; instrumentals, synchronize lyrics, and export 1080p MP4 karaoke videos, KaraoCraft can download and configure its local AI engines in the background (one-time setup):
-        </p>
+        </DialogDescription>
 
         <!-- Status Checklist -->
         <div class="space-y-2.5">
@@ -164,12 +167,7 @@ async function startAutoInstall() {
             </span>
             <span>{{ progressPercent }}%</span>
           </div>
-          <div class="w-full h-2 bg-purple-200/70 rounded-full overflow-hidden">
-            <div
-              class="h-full bg-brand-purple transition-all duration-300 rounded-full"
-              :style="{ width: `${progressPercent}%` }"
-            ></div>
-          </div>
+          <Progress :model-value="progressPercent" class="h-2 bg-purple-200/70" />
         </div>
 
         <!-- Error Banner -->
@@ -183,27 +181,28 @@ async function startAutoInstall() {
       </div>
 
       <!-- Actions -->
-      <div class="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
-        <button
+      <DialogFooter class="mt-6 pt-4 border-t border-slate-200 flex-row items-center justify-between sm:justify-between gap-3">
+        <Button
           type="button"
+          variant="ghost"
           :disabled="isInstalling"
           @click="showModal = false"
-          class="text-sm font-semibold text-slate-500 hover:text-slate-800 px-3 py-2 rounded-xl transition-colors disabled:opacity-50"
+          class="text-sm font-semibold text-slate-500 hover:text-slate-800 px-3 py-2 h-auto rounded-xl"
         >
           Skip for Now
-        </button>
+        </Button>
 
-        <button
+        <Button
           type="button"
           :disabled="isInstalling"
           @click="startAutoInstall"
-          class="inline-flex items-center gap-2 bg-brand-purple hover:bg-brand-purpleHover text-white font-semibold text-sm px-5 py-2.5 rounded-xl shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
+          class="bg-brand-purple hover:bg-brand-purpleHover text-white font-semibold text-sm px-5 py-2.5 h-auto rounded-xl shadow-sm"
         >
           <Loader2 v-if="isInstalling" class="w-4 h-4 animate-spin" />
           <Download v-else class="w-4 h-4" />
           <span>{{ isInstalling ? 'Installing...' : 'Download & Install Automatically' }}</span>
-        </button>
-      </div>
-    </div>
-  </div>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
