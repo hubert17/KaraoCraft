@@ -22,6 +22,7 @@ import {
   buildKaraokePresentationTimeline,
   buildMultiTrackPresentationTimeline,
   computeBackgroundImageOpacity,
+  computeBroadcastBugState,
   computeOutroWatermarkOpacity,
   computeScheduledLineTopPercent,
   generateAssSubtitle,
@@ -250,9 +251,45 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
       artist: 'Takao Kisugi',
     });
 
-    // 1. Intro & Outro Title/Artist cards should both be scheduled
+    // 1. Intro & Outro Title/Artist cards + Intro Banner (for 32.6s intro) should be scheduled
     assert.ok(tl.introCard, 'Expected Intro Title/Artist card before 32.6s');
+    assert.equal(tl.introCard.endSec, 11.0);
+    const introBanner = tl.scheduledLines.find((s) => s.bannerKind === 'intro');
+    assert.ok(introBanner, 'Expected automatic --- Intro --- banner after 11s title card');
+    assert.equal(introBanner.line.text, '------------ Intro ------------');
+    assert.equal(introBanner.displayStartSec, 11.4);
+    assert.equal(introBanner.displayEndSec, 29.25);
+
+    const lastLyricItem = tl.scheduledLines.find((s) => s.line.id === 'line-5');
+    assert.ok(lastLyricItem && lastLyricItem.displayEndSec === 75.2, 'Final lyric should prolong to 75.2s (72.0 + 3.2)');
     assert.ok(tl.outroCard, 'Expected Outro Title/Artist card after 72.0s');
+    assert.equal(tl.outroCard.startSec, 76.6, 'Outro card should be delayed after prolonged last lyric');
+    assert.equal(
+      tl.scheduledLines.find((s) => s.bannerKind === 'outro'),
+      undefined,
+      'Short 13s outro should not emit --- Outro --- banner'
+    );
+
+    // 1b. Retro TV-Broadcast Sliding Bug (only active during Intro, Break & Outro banners)
+    assert.equal(computeBroadcastBugState(5.0, tl), null, 'Bug must NOT show during Intro Title Card');
+    assert.equal(computeBroadcastBugState(11.4, tl), null, 'Bug starts faded out at exact t=0 of banner');
+    const bugSlidingIn = computeBroadcastBugState(11.47, tl);
+    assert.ok(bugSlidingIn, 'Bug should be sliding in right after Intro banner starts');
+    assert.equal(bugSlidingIn.bannerKind, 'intro');
+    assert.ok(bugSlidingIn.offsetXPercent < 0 && bugSlidingIn.offsetXPercent > -18);
+    assert.ok(bugSlidingIn.opacity > 0 && bugSlidingIn.opacity < 0.78);
+    const bugAfterSlide = computeBroadcastBugState(12.6, tl);
+    assert.ok(bugAfterSlide && bugAfterSlide.offsetXPercent === 0 && bugAfterSlide.opacity > 0.7);
+    const bugSlidingOut = computeBroadcastBugState(introBanner.displayEndSec - 0.35, tl);
+    assert.ok(
+      bugSlidingOut &&
+        bugSlidingOut.offsetXPercent > 0 &&
+        bugSlidingOut.offsetXPercent < 18 &&
+        bugSlidingOut.opacity > 0 &&
+        bugSlidingOut.opacity < 0.78,
+      'Bug should slide out to the right while fading out at banner end'
+    );
+    assert.equal(computeBroadcastBugState(34.0, tl), null, 'Bug must NOT show during active lyrics');
 
     // 2a. More than 3.0s before 'kaeritaku nai' (45.7s - 3.0s = 42.7s), e.g. at t=41.0s,
     // original Slot 0 ('anata no se-eta') is still intact and 'kaeritaku nai' has not appeared yet!
@@ -279,10 +316,12 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.equal(slotsAt43.size, visibleAt43.length, 'No two visible lines may share the same slotIndex');
 
     // 3. Long gap (52.7s -> 68.0s): Frame 1 holds for ~2.0s (until 54.7s), then --- Break --- appears!
-    const breakScheduled = tl.scheduledLines.find((s) => s.isBreak);
+    const breakScheduled = tl.scheduledLines.find((s) => s.bannerKind === 'break');
     assert.ok(breakScheduled, 'Expected automatic --- Break --- line in 15.3s instrumental gap');
     assert.equal(breakScheduled.line.text, '------------ Break ------------');
     assert.ok(breakScheduled.displayStartSec >= 54.9 && breakScheduled.displayEndSec <= 66.8);
+    const bugDuringBreak = computeBroadcastBugState(breakScheduled.displayStartSec + 1.2, tl);
+    assert.ok(bugDuringBreak && bugDuringBreak.bannerKind === 'break' && bugDuringBreak.offsetXPercent === 0);
 
     // 4. Background Image Opacity Curve Verification:
     // - Intro (0s .. 27.6s): 1.0 (no fade-in)
@@ -327,13 +366,188 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.equal(earlier[0].startSec, 30.6);
     assert.equal(earlier[0].endSec, 33.3);
 
-    // 6. Outro Watermark (7s before outroCard.endSec, 2s fade-in, 3s hold at 50%, 2s fade-out)
+    // 6. Outro Watermark on shorter 5.3s Outro Card (auto-clamped fade inside [76.6, 81.9])
     assert.equal(computeOutroWatermarkOpacity(10.0, tl.outroCard), 0);
-    assert.equal(computeOutroWatermarkOpacity(outroEnd - 7.0, tl.outroCard), 0);
-    assert.equal(computeOutroWatermarkOpacity(outroEnd - 6.0, tl.outroCard), 0.25);
-    assert.equal(computeOutroWatermarkOpacity(outroEnd - 3.5, tl.outroCard), 0.5);
-    assert.equal(computeOutroWatermarkOpacity(outroEnd - 1.0, tl.outroCard), 0.25);
+    assert.equal(computeOutroWatermarkOpacity(tl.outroCard!.startSec, tl.outroCard), 0);
+    assert.equal(computeOutroWatermarkOpacity((tl.outroCard!.startSec + outroEnd) / 2, tl.outroCard), 0.5);
     assert.equal(computeOutroWatermarkOpacity(outroEnd, tl.outroCard), 0);
+  });
+
+  it('schedules --- Intro --- only for long intros, --- Outro --- + 11s Outro Card for long outros, and renders BroadcastBug in ASS', () => {
+    // A. Short intro (first word at 12.0s -> displayStart 9.0s) => Intro card only, NO --- Intro --- banner
+    const shortIntroLines = [
+      {
+        id: 's-0',
+        text: 'Short intro line',
+        startSec: 12.0,
+        endSec: 15.0,
+        stanzaBreakBefore: true,
+        frameIndex: 0,
+        words: [{ id: 'sw-0', text: 'Short intro line', startSec: 12.0, endSec: 15.0 }],
+      },
+    ];
+    const shortTl = buildKaraokePresentationTimeline({
+      lines: shortIntroLines,
+      durationSec: 25.0,
+      linesPerFrame: 4,
+      title: 'Short Intro',
+      artist: 'Artist',
+    });
+    assert.ok(shortTl.introCard);
+    assert.equal(shortTl.scheduledLines.find((s) => s.bannerKind === 'intro'), undefined);
+
+    // B. Long intro (30.0s) & Long outro (72.0s -> 110.0s)
+    const longLines = [
+      {
+        id: 'l-0',
+        text: 'Long intro phrase',
+        startSec: 30.0,
+        endSec: 34.0,
+        stanzaBreakBefore: true,
+        frameIndex: 0,
+        words: [{ id: 'lw-0', text: 'Long intro phrase', startSec: 30.0, endSec: 34.0 }],
+      },
+      {
+        id: 'l-1',
+        text: 'Final lyric phrase',
+        startSec: 70.0,
+        endSec: 72.0,
+        stanzaBreakBefore: true,
+        frameIndex: 1,
+        words: [{ id: 'lw-1', text: 'Final lyric phrase', startSec: 70.0, endSec: 72.0 }],
+      },
+    ];
+    const longTl = buildKaraokePresentationTimeline({
+      lines: longLines,
+      durationSec: 110.0,
+      linesPerFrame: 4,
+      title: 'Goodbye Day',
+      artist: 'Takao Kisugi',
+    });
+
+    const lastLongLyric = longTl.scheduledLines.find((s) => s.line.id === 'l-1');
+    assert.ok(lastLongLyric && lastLongLyric.displayEndSec === 75.2, 'Final lyric should hold for 3.2s until 75.2s');
+
+    const outroBanner = longTl.scheduledLines.find((s) => s.bannerKind === 'outro');
+    assert.ok(outroBanner, 'Expected --- Outro --- banner for 38s instrumental outro');
+    assert.equal(outroBanner.line.text, '------------ Outro ------------');
+    assert.equal(outroBanner.displayStartSec, 77.0, 'Outro banner should wait 1.8s after prolonged final lyric');
+    assert.ok(longTl.outroCard, 'Expected capped 11s Outro Title/Artist card after --- Outro ---');
+    assert.equal(longTl.outroCard.startSec, 95.9);
+    assert.equal(longTl.outroCard.endSec, 106.9);
+    assert.ok(outroBanner.displayEndSec < longTl.outroCard.startSec);
+
+    // Full 7s Outro Watermark curve on 11s Outro Card (7s lead, 2s fade-in, 3s hold at 50%, 2s fade-out)
+    const longOutroEnd = longTl.outroCard.endSec;
+    assert.equal(computeOutroWatermarkOpacity(longOutroEnd - 7.0, longTl.outroCard), 0);
+    assert.equal(computeOutroWatermarkOpacity(longOutroEnd - 6.0, longTl.outroCard), 0.25);
+    assert.equal(computeOutroWatermarkOpacity(longOutroEnd - 3.5, longTl.outroCard), 0.5);
+    assert.equal(computeOutroWatermarkOpacity(longOutroEnd - 1.0, longTl.outroCard), 0.25);
+    assert.equal(computeOutroWatermarkOpacity(longOutroEnd, longTl.outroCard), 0);
+
+    const bugAtOutro = computeBroadcastBugState(outroBanner.displayStartSec + 1.2, longTl);
+    assert.ok(bugAtOutro && bugAtOutro.bannerKind === 'outro' && bugAtOutro.offsetXPercent === 0);
+    assert.equal(computeBroadcastBugState(longTl.outroCard.startSec + 1.0, longTl), null);
+
+    // C. Multi-track parity (2 tracks with long intro & long outro)
+    const multiTl = buildMultiTrackPresentationTimeline({
+      tracks: [
+        {
+          id: 't0',
+          name: 'Main',
+          isPrimary: true,
+          timingMode: 'paired',
+          lines: longLines,
+          style: { activeColor: '#3dbeff', fontScale: 1.0, highlightMode: 'sweep' },
+        },
+        {
+          id: 't1',
+          name: 'Translation',
+          timingMode: 'paired',
+          lines: longLines,
+          style: { activeColor: '#facc15', fontScale: 0.8, highlightMode: 'sweep' },
+        },
+      ],
+      durationSec: 110.0,
+      linesPerFrame: 2,
+      title: 'Goodbye Day',
+      artist: 'Takao Kisugi',
+    });
+    assert.ok(multiTl.scheduledLines.find((s) => s.bannerKind === 'intro'));
+    assert.ok(multiTl.scheduledLines.find((s) => s.bannerKind === 'outro'));
+
+    // D. ASS generation contains Intro/Outro banners and BroadcastBug \move(...)
+    const assLong = generateAssSubtitle({
+      title: 'Goodbye Day',
+      artist: 'Takao Kisugi',
+      lines: longLines,
+      options: {
+        aspectRatio: '16:9',
+        bgColor: '#000000',
+        textSize: 32,
+        activeColor: '#3dbeff',
+        unsungColor: '#ffffff',
+        outlineColor: '#004bfa',
+        bold: true,
+        outline: true,
+        hCenter: true,
+        vCenter: true,
+        linesPerFrame: 4,
+        boxLeft: 0.07,
+        boxTop: 0.21,
+        boxWidth: 0.86,
+        boxHeight: 0.58,
+      },
+      durationSec: 110.0,
+      quality: '720p',
+    });
+    const bs = String.fromCharCode(92);
+    assert.ok(assLong.includes('Style: BroadcastBug'));
+    assert.ok(assLong.includes(`${bs}move(`));
+    assert.ok(assLong.includes(`${bs}fad(850,0)`));
+    assert.ok(assLong.includes(`${bs}fad(0,850)`));
+    assert.ok(assLong.includes('Intro'));
+    assert.ok(assLong.includes('Outro'));
+
+    const ffmpegBin = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : null;
+    if (ffmpegBin) {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'karaocraft-bug-test-'));
+      try {
+        const assFile = path.join(tmpDir, 'karaoke.ass');
+        const mp4File = path.join(tmpDir, 'out.mp4');
+        fs.writeFileSync(assFile, assLong, 'utf8');
+        execFileSync(
+          ffmpegBin,
+          [
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=0x000000:s=1280x720:r=24:d=1.0',
+            '-f',
+            'lavfi',
+            '-i',
+            'anullsrc=r=44100:cl=stereo:d=1.0',
+            '-vf',
+            'ass=karaoke.ass',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:a',
+            'aac',
+            '-shortest',
+            mp4File,
+          ],
+          { cwd: tmpDir, stdio: 'pipe' }
+        );
+        assert.ok(fs.statSync(mp4File).size > 1000);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
   });
 
   it('generates valid ASS karaoke script and renders cleanly through FFmpeg libass', () => {

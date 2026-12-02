@@ -4,6 +4,7 @@ import { useProjectStore } from '../stores/projectStore';
 import {
   buildMultiTrackPresentationTimeline,
   computeBackgroundImageOpacity,
+  computeBroadcastBugState,
   computeFadeOpacity,
   computeOutroWatermarkOpacity,
   computeScheduledLineTopPercent,
@@ -118,6 +119,11 @@ const activeTitleCard = computed(() => {
 const outroWatermarkOpacity = computed(() => {
   if (props.editableBox && !project.isPlaying) return 0;
   return computeOutroWatermarkOpacity(project.currentTime, timeline.value.outroCard);
+});
+
+const broadcastBug = computed(() => {
+  if (props.editableBox && !project.isPlaying) return null;
+  return computeBroadcastBugState(project.currentTime, timeline.value);
 });
 
 // Sample preview lines used in Options mode so the user always sees a full frame with bounding box & colors
@@ -618,6 +624,39 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
             title="Drag to resize lyrics width & line spacing"
           ></div>
         </template>
+      </div>
+
+      <!-- Retro TV-Broadcast Sliding Bug (Top-Right during Intro, Break & Outro banners) -->
+      <div
+        v-if="broadcastBug"
+        class="absolute flex items-center gap-1.5 leading-none whitespace-nowrap pointer-events-none select-none z-10"
+        :style="{
+          top: '5.5%',
+          right: `${4 - broadcastBug.offsetXPercent}%`,
+          opacity: broadcastBug.opacity,
+        }"
+      >
+        <span
+          :style="{
+            fontFamily: `'Apple Symbols', serif`,
+            fontSize: `${Math.max(12, scaledFontSizePx * 0.62)}px`,
+            color: '#ffffff',
+            textShadow: `0 0 ${Math.max(3, scaledFontSizePx * 0.14)}px ${project.options.activeColor}, 0 1px 4px rgba(0, 0, 0, 0.85)`,
+          }"
+        >
+          𝄞
+        </span>
+        <span
+          class="font-bold tracking-wide"
+          :style="{
+            fontFamily: `'Snell Roundhand', 'Brush Script MT', cursive`,
+            fontSize: `${Math.max(14, scaledFontSizePx * 0.72)}px`,
+            color: '#ffffff',
+            textShadow: `0 0 ${Math.max(4, scaledFontSizePx * 0.16)}px ${project.options.activeColor}, 0 1px 5px rgba(0, 0, 0, 0.85)`,
+          }"
+        >
+          KaraoCraft
+        </span>
       </div>
 
       <!-- Subtle Outro Credit Watermark (7s before Outro Title/Artist fade-out, 2s in / 2s out at 50% opacity) -->

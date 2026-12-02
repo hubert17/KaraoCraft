@@ -72,6 +72,8 @@ export function formatLrcTimestamp(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
+export type BannerKind = 'intro' | 'break' | 'outro';
+
 export interface FrameGroup {
   frameIndex: number;
   lines: AlignedLyricLine[];
@@ -80,6 +82,13 @@ export interface FrameGroup {
   displayStartSec: number;
   displayEndSec: number;
   isBreak?: boolean;
+  bannerKind?: BannerKind;
+}
+
+export interface BroadcastBugState {
+  opacity: number;
+  offsetXPercent: number;
+  bannerKind: BannerKind;
 }
 
 export interface PresentationTrackInput {
@@ -102,6 +111,7 @@ export interface ScheduledKaraokeLine {
   fadeInSec: number;
   fadeOutSec: number;
   isBreak?: boolean;
+  bannerKind?: BannerKind;
   trackId?: string;
   trackIndex?: number;
   layoutMode?: 'sections' | 'grouped';
@@ -134,6 +144,19 @@ const BREAK_GAP_THRESHOLD_SEC = 8.0;
 const INCOMING_LEAD_IN_SEC = 3.0;
 const DEFAULT_FADE_IN_SEC = 0.25;
 const DEFAULT_FADE_OUT_SEC = 0.3;
+const INTRO_CARD_MAX_SEC = 11.0;
+const OUTRO_CARD_MAX_SEC = 11.0;
+const MIN_INTRO_BANNER_SEC = 3.5;
+const MIN_OUTRO_BANNER_SEC = 3.5;
+const FINAL_LYRIC_POST_HOLD_SEC = 3.2;
+const OUTRO_BANNER_DELAY_SEC = 1.8;
+const OUTRO_CARD_DIRECT_DELAY_SEC = 1.4;
+const BROADCAST_BUG_SLIDE_IN_SEC = 1.1;
+const BROADCAST_BUG_SLIDE_OUT_SEC = 1.0;
+const BROADCAST_BUG_FADE_IN_SEC = 0.85;
+const BROADCAST_BUG_FADE_OUT_SEC = 0.85;
+const BROADCAST_BUG_MAX_OPACITY = 0.78;
+const BROADCAST_BUG_SLIDE_DISTANCE_PCT = 18.0;
 
 export function computeFadeOpacity(
   currentTimeSec: number,
@@ -172,7 +195,19 @@ export function computeOutroWatermarkOpacity(
   );
 }
 
-function createBreakLine(breakIdx: number, startSec: number, endSec: number): AlignedLyricLine {
+interface BannerArtifacts {
+  group: FrameGroup;
+  scheduled: ScheduledKaraokeLine;
+}
+
+function createBannerLine(
+  kind: BannerKind,
+  bannerIdx: number,
+  startSec: number,
+  endSec: number
+): AlignedLyricLine {
+  const label = kind === 'intro' ? 'Intro' : kind === 'outro' ? 'Outro' : 'Break';
+  const frameBase = kind === 'intro' ? -200 : kind === 'outro' ? -300 : -100;
   const sweepStart = startSec + 0.25;
   const sweepEnd = Math.max(sweepStart + 0.5, endSec - 0.3);
   const span = sweepEnd - sweepStart;
@@ -180,32 +215,209 @@ function createBreakLine(breakIdx: number, startSec: number, endSec: number): Al
   const t2 = Number((sweepStart + span * 0.62).toFixed(3));
 
   return {
-    id: `break-line-${breakIdx}`,
-    text: '------------ Break ------------',
+    id: `${kind}-line-${bannerIdx}`,
+    text: `------------ ${label} ------------`,
     startSec: Number(sweepStart.toFixed(3)),
     endSec: Number(sweepEnd.toFixed(3)),
     stanzaBreakBefore: true,
-    frameIndex: -100 - breakIdx,
+    frameIndex: frameBase - bannerIdx,
     words: [
       {
-        id: `break-word-${breakIdx}-0`,
+        id: `${kind}-word-${bannerIdx}-0`,
         text: '------------',
         startSec: Number(sweepStart.toFixed(3)),
         endSec: t1,
       },
       {
-        id: `break-word-${breakIdx}-1`,
-        text: 'Break',
+        id: `${kind}-word-${bannerIdx}-1`,
+        text: label,
         startSec: t1,
         endSec: t2,
       },
       {
-        id: `break-word-${breakIdx}-2`,
+        id: `${kind}-word-${bannerIdx}-2`,
         text: '------------',
         startSec: t2,
         endSec: Number(sweepEnd.toFixed(3)),
       },
     ],
+  };
+}
+
+function makeBannerArtifacts(
+  kind: BannerKind,
+  bannerIdx: number,
+  startSec: number,
+  endSec: number
+): BannerArtifacts {
+  const line = createBannerLine(kind, bannerIdx, startSec, endSec);
+  const group: FrameGroup = {
+    frameIndex: line.frameIndex,
+    lines: [line],
+    startSec: line.startSec,
+    endSec: line.endSec,
+    displayStartSec: startSec,
+    displayEndSec: endSec,
+    isBreak: true,
+    bannerKind: kind,
+  };
+  const scheduled: ScheduledKaraokeLine = {
+    id: `${kind}-${bannerIdx}-${line.id}`,
+    line,
+    slotIndex: 0,
+    actualCount: 1,
+    totalSlots: 1,
+    displayStartSec: startSec,
+    displayEndSec: endSec,
+    fadeInSec: DEFAULT_FADE_IN_SEC,
+    fadeOutSec: DEFAULT_FADE_OUT_SEC,
+    isBreak: true,
+    bannerKind: kind,
+  };
+  return { group, scheduled };
+}
+
+function scheduleIntroSection(
+  firstDisplayStart: number,
+  hasMetadata: boolean
+): { introCard: TitleCardWindow | null; introBanner: BannerArtifacts | null } {
+  let introCard: TitleCardWindow | null = null;
+  if (hasMetadata && firstDisplayStart >= 1.2) {
+    const introEnd = Number(
+      Math.max(1.0, Math.min(firstDisplayStart - 0.4, INTRO_CARD_MAX_SEC)).toFixed(3)
+    );
+    if (introEnd > 0.6) {
+      introCard = {
+        startSec: 0,
+        endSec: introEnd,
+        fadeInSec: 0,
+        fadeOutSec: 0.35,
+      };
+    }
+  }
+
+  let introBanner: BannerArtifacts | null = null;
+  const introBannerStart = Number((introCard ? introCard.endSec + 0.4 : 0.5).toFixed(3));
+  const introBannerEnd = Number((firstDisplayStart - 0.35).toFixed(3));
+  if (introBannerEnd - introBannerStart >= MIN_INTRO_BANNER_SEC) {
+    introBanner = makeBannerArtifacts('intro', 0, introBannerStart, introBannerEnd);
+  }
+
+  return { introCard, introBanner };
+}
+
+function scheduleOutroSection(
+  lastEndSec: number,
+  lastDisplayEndSec: number,
+  durationSec: number,
+  hasMetadata: boolean
+): { outroCard: TitleCardWindow | null; outroBanner: BannerArtifacts | null } {
+  const outroBannerStart = Number((lastDisplayEndSec + OUTRO_BANNER_DELAY_SEC).toFixed(3));
+  const reservedTailEnd = Number((durationSec - 3.1).toFixed(3));
+
+  if (hasMetadata) {
+    const splitCardStart = Number((reservedTailEnd - OUTRO_CARD_MAX_SEC).toFixed(3));
+    const splitBannerEnd = Number((splitCardStart - 0.4).toFixed(3));
+    if (
+      splitBannerEnd - outroBannerStart >= MIN_OUTRO_BANNER_SEC &&
+      reservedTailEnd > splitCardStart + 1.5
+    ) {
+      return {
+        outroBanner: makeBannerArtifacts('outro', 0, outroBannerStart, splitBannerEnd),
+        outroCard: {
+          startSec: splitCardStart,
+          endSec: reservedTailEnd,
+          fadeInSec: 0.35,
+          fadeOutSec: 0.4,
+        },
+      };
+    }
+
+    let outroCard: TitleCardWindow | null = null;
+    if (durationSec - lastDisplayEndSec >= 2.5) {
+      const directDelay =
+        durationSec - lastDisplayEndSec >= 6.0 ? OUTRO_CARD_DIRECT_DELAY_SEC : 0.5;
+      const outroStart = Number((lastDisplayEndSec + directDelay).toFixed(3));
+      const minOutroEnd = Math.max(outroStart + 1.8, lastEndSec + 3.0);
+      const rawOutroEnd =
+        reservedTailEnd >= minOutroEnd
+          ? reservedTailEnd
+          : Math.max(outroStart + 1.5, durationSec - 0.3);
+      const outroEnd = Number(Math.min(durationSec - 0.2, rawOutroEnd).toFixed(3));
+      if (outroEnd > outroStart + 1.0) {
+        outroCard = {
+          startSec: outroStart,
+          endSec: outroEnd,
+          fadeInSec: 0.35,
+          fadeOutSec: 0.4,
+        };
+      }
+    }
+    return { outroCard, outroBanner: null };
+  }
+
+  const outroBannerEnd = Number(Math.min(reservedTailEnd, durationSec - 0.4).toFixed(3));
+  const outroBanner =
+    outroBannerEnd - outroBannerStart >= MIN_OUTRO_BANNER_SEC
+      ? makeBannerArtifacts('outro', 0, outroBannerStart, outroBannerEnd)
+      : null;
+
+  return { outroCard: null, outroBanner };
+}
+
+function getBroadcastBugTimings(startSec: number, endSec: number) {
+  const span = Math.max(0.01, endSec - startSec);
+  return {
+    slideInSec: Math.min(BROADCAST_BUG_SLIDE_IN_SEC, span * 0.42),
+    slideOutSec: Math.min(BROADCAST_BUG_SLIDE_OUT_SEC, span * 0.42),
+    fadeInSec: Math.min(BROADCAST_BUG_FADE_IN_SEC, span * 0.42),
+    fadeOutSec: Math.min(BROADCAST_BUG_FADE_OUT_SEC, span * 0.42),
+  };
+}
+
+export function computeBroadcastBugState(
+  currentTimeSec: number,
+  timeline: KaraokePresentationTimeline
+): BroadcastBugState | null {
+  const active = timeline.scheduledLines.find(
+    (s) => s.isBreak && currentTimeSec >= s.displayStartSec && currentTimeSec <= s.displayEndSec
+  );
+  if (!active) return null;
+
+  const { slideInSec, slideOutSec, fadeInSec, fadeOutSec } = getBroadcastBugTimings(
+    active.displayStartSec,
+    active.displayEndSec
+  );
+
+  const elapsed = Math.max(0, currentTimeSec - active.displayStartSec);
+  const remaining = Math.max(0, active.displayEndSec - currentTimeSec);
+
+  let rawOffsetPct = 0;
+  if (elapsed < slideInSec) {
+    rawOffsetPct = -(1 - elapsed / slideInSec) * BROADCAST_BUG_SLIDE_DISTANCE_PCT;
+  } else if (remaining < slideOutSec) {
+    rawOffsetPct = (1 - remaining / slideOutSec) * BROADCAST_BUG_SLIDE_DISTANCE_PCT;
+  }
+  const offsetXPercent = Number(rawOffsetPct.toFixed(3));
+
+  const opacity = Number(
+    (
+      BROADCAST_BUG_MAX_OPACITY *
+      computeFadeOpacity(
+        currentTimeSec,
+        active.displayStartSec,
+        active.displayEndSec,
+        fadeInSec,
+        fadeOutSec
+      )
+    ).toFixed(4)
+  );
+
+  if (opacity <= 0) return null;
+  return {
+    opacity,
+    offsetXPercent,
+    bannerKind: active.bannerKind ?? 'break',
   };
 }
 
@@ -270,9 +482,13 @@ export function buildFrameGroups(lines: AlignedLyricLine[], durationSec: number)
     const idealLeadIn = Math.max(prevEnd + 0.12, cur.startSec - INCOMING_LEAD_IN_SEC);
     cur.displayStartSec = Number(Math.min(cur.startSec, idealLeadIn).toFixed(3));
 
+    const isLastGroup = i === rawGroups.length - 1;
     const gapToNext = nextStart - cur.endSec;
     let hold: number;
-    if (gapToNext >= BREAK_GAP_THRESHOLD_SEC) {
+    if (isLastGroup && gapToNext >= FINAL_LYRIC_POST_HOLD_SEC + 0.8) {
+      // Prolong the final lyric frame linger before fading into the delayed Outro
+      hold = FINAL_LYRIC_POST_HOLD_SEC;
+    } else if (gapToNext >= BREAK_GAP_THRESHOLD_SEC) {
       // Hold for ~2.0s before fading out into the --- Break --- banner
       hold = 2.0;
     } else if (gapToNext >= INCOMING_LEAD_IN_SEC + 0.6) {
@@ -306,7 +522,7 @@ export function buildFrameGroups(lines: AlignedLyricLine[], durationSec: number)
         const breakStart = Number((cur.displayEndSec + 0.35).toFixed(3));
         const breakEnd = Number((next.displayStartSec - 0.35).toFixed(3));
         if (breakEnd - breakStart >= 2.0) {
-          const bLine = createBreakLine(breakCounter, breakStart, breakEnd);
+          const bLine = createBannerLine('break', breakCounter, breakStart, breakEnd);
           finalGroups.push({
             frameIndex: bLine.frameIndex,
             lines: [bLine],
@@ -315,6 +531,7 @@ export function buildFrameGroups(lines: AlignedLyricLine[], durationSec: number)
             displayStartSec: breakStart,
             displayEndSec: breakEnd,
             isBreak: true,
+            bannerKind: 'break',
           });
           breakCounter++;
         }
@@ -337,21 +554,14 @@ export function buildKaraokePresentationTimeline(params: {
   const slotCapacity = Math.max(1, linesPerFrame);
   const hasMetadata = Boolean(title.trim() || artist.trim());
 
-  // 1. Intro Title & Artist Card (starts immediately at frame 0 with no fade-in)
-  let introCard: TitleCardWindow | null = null;
-  const firstFrameDisplayStart = groups[0]?.displayStartSec ?? 4.0;
-  if (hasMetadata && firstFrameDisplayStart >= 1.2) {
-    const introStart = 0;
-    const introEnd = Number(Math.max(1.0, Math.min(firstFrameDisplayStart - 0.4, 11.0)).toFixed(3));
-    if (introEnd > introStart + 0.6) {
-      introCard = {
-        startSec: introStart,
-        endSec: introEnd,
-        fadeInSec: 0,
-        fadeOutSec: 0.35,
-      };
-    }
-  }
+  const firstLyricGroup = groups[0];
+  const lastLyricGroup = groups[groups.length - 1];
+
+  // 1. Intro Title & Artist Card + Optional --- Intro --- Banner for long intros
+  const { introCard, introBanner } = scheduleIntroSection(
+    firstLyricGroup?.displayStartSec ?? 4.0,
+    hasMetadata
+  );
 
   // 2. Build per-line scheduled display windows with 3.0-Second Lookahead Rule:
   // Every incoming lyric group (or its Slot 0 lookahead line when the gap is < 3.0s) appears 3.0 seconds
@@ -407,30 +617,28 @@ export function buildKaraokePresentationTimeline(params: {
         fadeInSec: DEFAULT_FADE_IN_SEC,
         fadeOutSec: DEFAULT_FADE_OUT_SEC,
         isBreak: group.isBreak,
+        bannerKind: group.bannerKind,
       });
     });
   }
 
-  // 3. Outro Title & Artist Card (auto-sized after final lyric frame fades out, leaving 3s at end for background fade-out)
-  let outroCard: TitleCardWindow | null = null;
-  const lastGroup = groups[groups.length - 1];
-  if (hasMetadata && lastGroup && durationSec - lastGroup.displayEndSec >= 2.5) {
-    const outroStart = Number((lastGroup.displayEndSec + 0.5).toFixed(3));
-    const minOutroEnd = Math.max(outroStart + 1.8, lastGroup.endSec + 3.0);
-    const reservedTailEnd = durationSec - 3.1;
-    const rawOutroEnd =
-      reservedTailEnd >= minOutroEnd
-        ? reservedTailEnd
-        : Math.max(outroStart + 1.5, durationSec - 0.3);
-    const outroEnd = Number(Math.min(durationSec - 0.2, rawOutroEnd).toFixed(3));
-    if (outroEnd > outroStart + 1.0) {
-      outroCard = {
-        startSec: outroStart,
-        endSec: outroEnd,
-        fadeInSec: 0.35,
-        fadeOutSec: 0.4,
-      };
-    }
+  // 3. Outro Title & Artist Card + Optional --- Outro --- Banner for long outros
+  const { outroCard, outroBanner } = lastLyricGroup
+    ? scheduleOutroSection(
+        lastLyricGroup.endSec,
+        lastLyricGroup.displayEndSec,
+        durationSec,
+        hasMetadata
+      )
+    : { outroCard: null, outroBanner: null };
+
+  if (introBanner) {
+    groups.unshift(introBanner.group);
+    scheduledLines.unshift(introBanner.scheduled);
+  }
+  if (outroBanner) {
+    groups.push(outroBanner.group);
+    scheduledLines.push(outroBanner.scheduled);
   }
 
   return {
@@ -587,21 +795,22 @@ function buildUnionTimelineLayout(
     startSec: curStart,
     endSec: curEnd,
     displayStartSec: Math.max(0, curStart - INCOMING_LEAD_IN_SEC),
-    displayEndSec: curEnd + 2.0,
+    displayEndSec: Number(
+      Math.min(Math.max(durationSec - 0.5, curEnd + 0.5), curEnd + FINAL_LYRIC_POST_HOLD_SEC).toFixed(3)
+    ),
   });
 
   const hasMetadata = Boolean(title.trim() || artist.trim());
-  let introCard: TitleCardWindow | null = null;
   const firstDisplayStart = spans[0]?.displayStartSec ?? 4.0;
-  if (hasMetadata && firstDisplayStart >= 1.2) {
-    const introEnd = Number(Math.max(1.0, Math.min(firstDisplayStart - 0.4, 11.0)).toFixed(3));
-    if (introEnd > 0.6) {
-      introCard = { startSec: 0, endSec: introEnd, fadeInSec: 0, fadeOutSec: 0.35 };
-    }
-  }
+  const { introCard, introBanner } = scheduleIntroSection(firstDisplayStart, hasMetadata);
 
   const finalGroups: FrameGroup[] = [];
   const breakScheduled: ScheduledKaraokeLine[] = [];
+  if (introBanner) {
+    finalGroups.push(introBanner.group);
+    breakScheduled.push(introBanner.scheduled);
+  }
+
   for (let i = 0; i < spans.length; i++) {
     const cur = spans[i];
     finalGroups.push(cur);
@@ -610,46 +819,26 @@ function buildUnionTimelineLayout(
       const breakStart = Number((cur.displayEndSec + 0.35).toFixed(3));
       const breakEnd = Number((next.displayStartSec - 0.35).toFixed(3));
       if (breakEnd - breakStart >= 2.0) {
-        const bLine = createBreakLine(breakScheduled.length, breakStart, breakEnd);
-        finalGroups.push({
-          frameIndex: bLine.frameIndex,
-          lines: [bLine],
-          startSec: bLine.startSec,
-          endSec: bLine.endSec,
-          displayStartSec: breakStart,
-          displayEndSec: breakEnd,
-          isBreak: true,
-        });
-        breakScheduled.push({
-          id: `break-${breakScheduled.length}-${bLine.id}`,
-          line: bLine,
-          slotIndex: 0,
-          actualCount: 1,
-          totalSlots: 1,
-          displayStartSec: breakStart,
-          displayEndSec: breakEnd,
-          fadeInSec: DEFAULT_FADE_IN_SEC,
-          fadeOutSec: DEFAULT_FADE_OUT_SEC,
-          isBreak: true,
-        });
+        const { group, scheduled } = makeBannerArtifacts(
+          'break',
+          breakScheduled.filter((b) => b.bannerKind === 'break').length,
+          breakStart,
+          breakEnd
+        );
+        finalGroups.push(group);
+        breakScheduled.push(scheduled);
       }
     }
   }
 
-  let outroCard: TitleCardWindow | null = null;
   const lastSpan = spans[spans.length - 1];
-  if (hasMetadata && lastSpan && durationSec - lastSpan.displayEndSec >= 2.5) {
-    const outroStart = Number((lastSpan.displayEndSec + 0.5).toFixed(3));
-    const minOutroEnd = Math.max(outroStart + 1.8, lastSpan.endSec + 3.0);
-    const reservedTailEnd = durationSec - 3.1;
-    const rawOutroEnd =
-      reservedTailEnd >= minOutroEnd
-        ? reservedTailEnd
-        : Math.max(outroStart + 1.5, durationSec - 0.3);
-    const outroEnd = Number(Math.min(durationSec - 0.2, rawOutroEnd).toFixed(3));
-    if (outroEnd > outroStart + 1.0) {
-      outroCard = { startSec: outroStart, endSec: outroEnd, fadeInSec: 0.35, fadeOutSec: 0.4 };
-    }
+  const { outroCard, outroBanner } = lastSpan
+    ? scheduleOutroSection(lastSpan.endSec, lastSpan.displayEndSec, durationSec, hasMetadata)
+    : { outroCard: null, outroBanner: null };
+
+  if (outroBanner) {
+    finalGroups.push(outroBanner.group);
+    breakScheduled.push(outroBanner.scheduled);
   }
 
   return { groups: finalGroups, introCard, outroCard, breakScheduled };
@@ -942,11 +1131,13 @@ export function buildMultiTrackPresentationTimeline(params: {
       const nextStart = next ? next.line.startSec : Math.max(durationSec, cur.line.endSec + 2.5);
       const gapToNext = nextStart - cur.line.endSec;
       const hold =
-        gapToNext >= BREAK_GAP_THRESHOLD_SEC
-          ? 2.0
-          : gapToNext >= INCOMING_LEAD_IN_SEC + 0.5
-            ? Math.min(1.8, gapToNext - INCOMING_LEAD_IN_SEC - 0.12)
-            : Math.max(0.06, Math.min(0.55, gapToNext * 0.45));
+        !next && gapToNext >= FINAL_LYRIC_POST_HOLD_SEC + 0.8
+          ? FINAL_LYRIC_POST_HOLD_SEC
+          : gapToNext >= BREAK_GAP_THRESHOLD_SEC
+            ? 2.0
+            : gapToNext >= INCOMING_LEAD_IN_SEC + 0.5
+              ? Math.min(1.8, gapToNext - INCOMING_LEAD_IN_SEC - 0.12)
+              : Math.max(0.06, Math.min(0.55, gapToNext * 0.45));
       cur.displayEndSec = Number(Math.min(nextStart - 0.08, cur.line.endSec + hold).toFixed(3));
       if (cur.displayEndSec <= cur.line.endSec) {
         cur.displayEndSec = Number((cur.line.endSec + 0.05).toFixed(3));
@@ -1178,6 +1369,10 @@ export function generateAssSubtitle(params: {
     ? Number((Math.max(2.0, track0SizePx * 0.075)).toFixed(1))
     : 0;
 
+  const bugBrandSizePx = Math.max(20, Math.round(fontSizePx * 0.72));
+  const bugClefSizePx = Math.max(18, Math.round(fontSizePx * 0.62));
+  const bugOutlinePx = Math.max(1.2, Number((outlinePx * 0.4).toFixed(1)));
+
   const styles: string[] = [
     `Style: Karaoke,Helvetica Neue,${track0SizePx},${track0PrimaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${track0OutlinePx},0,5,${marginL},${marginR},20,1`,
     `Style: TitleCard,Helvetica Neue,${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
@@ -1185,6 +1380,7 @@ export function generateAssSubtitle(params: {
     `Style: IntroStaff,Helvetica Neue,20,&H1CFFF6EB,&H1CFFF6EB,${hexToAssColor(options.outlineColor, '40')},&H80000000,0,0,0,0,100,100,0,0,1,1.8,0,7,0,0,0,1`,
     `Style: IntroClef,Apple Symbols,${Math.round(fontSizePx * 1.85)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(1.8, Number((outlinePx * 0.55).toFixed(1)))},0,5,40,40,20,1`,
     `Style: IntroBrand,Snell Roundhand,${Math.round(fontSizePx * 2.15)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,-1,0,0,0,100,100,1.5,0,1,${Math.max(2.0, Number((outlinePx * 0.65).toFixed(1)))},0,5,40,40,20,1`,
+    `Style: BroadcastBug,Snell Roundhand,${bugBrandSizePx},&H38FFFFFF,&H38FFFFFF,${hexToAssColor(options.outlineColor, '48')},&H90000000,-1,0,0,0,100,100,1.0,0,1,${bugOutlinePx},1,9,40,40,20,1`,
     `Style: CreditWatermark,Helvetica Neue,${Math.max(18, Math.round(fontSizePx * 0.56))},&H80FFFFFF,&H80FFFFFF,&HC0000000,&HC0000000,0,0,0,0,100,100,0,0,1,1.0,1,5,40,40,20,1`,
   ];
 
@@ -1356,6 +1552,11 @@ export function generateAssSubtitle(params: {
   const boxTopPx = options.boxTop * playResY;
   const boxHeightPx = options.boxHeight * playResY;
 
+  const bugRestX = Math.round(playResX * 0.96);
+  const bugStartX = Math.round(bugRestX - playResX * (BROADCAST_BUG_SLIDE_DISTANCE_PCT / 100));
+  const bugExitX = Math.round(bugRestX + playResX * (BROADCAST_BUG_SLIDE_DISTANCE_PCT / 100));
+  const bugY = Math.round(playResY * 0.055);
+
   for (const item of timeline.scheduledLines) {
     const topPct = computeScheduledLineTopPercent(item);
     const lineY = Math.round(boxTopPx + (topPct / 100) * boxHeightPx);
@@ -1412,6 +1613,27 @@ export function generateAssSubtitle(params: {
     out.push(
       `Dialogue: ${fgLayer},${formatAssTimestamp(item.displayStartSec)},${formatAssTimestamp(item.displayEndSec)},${styleName},,${marginL},${marginR},0,,${chunks.join('')}`
     );
+
+    if (item.isBreak) {
+      const { slideInSec, slideOutSec, fadeInSec, fadeOutSec } = getBroadcastBugTimings(
+        item.displayStartSec,
+        item.displayEndSec
+      );
+      const slideInMs = Math.round(slideInSec * 1000);
+      const slideOutMs = Math.round(slideOutSec * 1000);
+      const fadeInMs = Math.round(fadeInSec * 1000);
+      const fadeOutMs = Math.round(fadeOutSec * 1000);
+      const exitStartSec = Number((item.displayEndSec - slideOutSec).toFixed(3));
+      const exitStartTs = formatAssTimestamp(exitStartSec);
+      const bugText = `{${BS}fnApple Symbols${BS}fs${bugClefSizePx}}𝄞 {${BS}fnSnell Roundhand${BS}fs${bugBrandSizePx}}KaraoCraft`;
+
+      out.push(
+        `Dialogue: ${fgLayer + 1},${formatAssTimestamp(item.displayStartSec)},${exitStartTs},BroadcastBug,,0,0,0,,{${BS}an9${BS}move(${bugStartX},${bugY},${bugRestX},${bugY},0,${slideInMs})${BS}fad(${fadeInMs},0)${BS}blur0.8}${bugText}`
+      );
+      out.push(
+        `Dialogue: ${fgLayer + 1},${exitStartTs},${formatAssTimestamp(item.displayEndSec)},BroadcastBug,,0,0,0,,{${BS}an9${BS}move(${bugRestX},${bugY},${bugExitX},${bugY},0,${slideOutMs})${BS}fad(0,${fadeOutMs})${BS}blur0.8}${bugText}`
+      );
+    }
   }
 
   // 3. Outro Title & Artist Card + Subtle Bottom Credit Watermark (5s before Outro fade-out, 2s in / 2s out at 50% opacity)

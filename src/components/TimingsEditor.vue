@@ -247,7 +247,7 @@ function scrollLyricRowIntoView(lineIdx: number) {
   }
 }
 
-function selectLineFromList(lineIdx: number) {
+function focusLineInWaveform(lineIdx: number) {
   project.selectedLineIndex = lineIdx;
   const line = activeLines.value[lineIdx];
   if (!line) return;
@@ -255,7 +255,12 @@ function selectLineFromList(lineIdx: number) {
     project.selectedWordId = line.words[0].id;
   }
   project.seekAudio(line.startSec);
-  centerViewportAround(line.startSec);
+  viewStartSec.value = clampViewStart(line.startSec - viewSpanSec.value * 0.18);
+  drawWaveform();
+}
+
+function selectLineFromList(lineIdx: number) {
+  focusLineInWaveform(lineIdx);
 }
 
 function selectWordFromList(lineIdx: number, wordIdx: number) {
@@ -708,9 +713,10 @@ onUnmounted(() => {
           :class="
             mode === 'line'
               ? 'cursor-pointer hover:bg-slate-50'
-              : ''
+              : 'hover:bg-slate-50/70'
           "
           @click="mode === 'line' ? selectLineFromList(lIdx) : undefined"
+          @dblclick="focusLineInWaveform(lIdx)"
         >
           <!-- Left Frame Number Badge (1, 2, 3...) -->
           <div
@@ -777,10 +783,20 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Right Subtle Timestamp Hint -->
-          <span class="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">
-            {{ formatClock(line.startSec) }}
-          </span>
+          <!-- Right Subtle Timestamp Jump Button -->
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                @click.stop="focusLineInWaveform(lIdx)"
+                aria-label="Jump waveform to line start"
+                class="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 hover:text-brand-purple hover:bg-purple-50 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+              >
+                {{ formatClock(line.startSec) }}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Jump waveform to line start</TooltipContent>
+          </Tooltip>
         </div>
       </template>
     </div>
