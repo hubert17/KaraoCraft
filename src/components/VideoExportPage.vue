@@ -921,21 +921,45 @@ function onBgImageSelect(e: Event) {
             </div>
           </div>
 
-          <!-- Render CTA -->
+          <!-- Render CTA with subtle faded-purple linear progress bar -->
           <button
             type="button"
             :disabled="project.isRenderingMp4 || project.lines.length === 0"
             @click="project.renderMp4Video(renderQuality, exportAudioChoice)"
-            class="w-full rounded-xl py-3.5 px-6 bg-brand-purple hover:bg-brand-purpleHover disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold text-lg shadow-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer"
+            class="relative overflow-hidden w-full rounded-xl py-3.5 px-6 font-bold text-lg shadow-sm transition-all flex items-center justify-center gap-2.5"
+            :class="
+              project.isRenderingMp4
+                ? 'bg-purple-50 border border-purple-200 text-purple-950 cursor-wait shadow-none'
+                : project.lines.length === 0
+                  ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
+                  : 'bg-brand-purple hover:bg-brand-purpleHover text-white cursor-pointer'
+            "
           >
-            <Loader2 v-if="project.isRenderingMp4" class="w-5 h-5 animate-spin" />
-            <Film v-else class="w-5 h-5" />
-            <span>
-              {{
-                project.isRenderingMp4
-                  ? 'Rendering MP4 Video via FFmpeg...'
-                  : `Render ${renderQuality} Karaoke MP4`
-              }}
+            <div
+              v-if="project.isRenderingMp4"
+              class="absolute inset-y-0 left-0 bg-brand-purple/20 transition-[width] duration-300 ease-out"
+              :style="{ width: `${Math.max(4, Math.min(100, project.renderProgress))}%` }"
+            ></div>
+
+            <span class="relative z-10 flex items-center justify-center gap-2.5">
+              <Loader2
+                v-if="project.isRenderingMp4"
+                class="w-5 h-5 animate-spin text-brand-purple shrink-0"
+              />
+              <Film v-else class="w-5 h-5 shrink-0" />
+              <span>
+                {{
+                  project.isRenderingMp4
+                    ? project.renderStatusMessage || 'Rendering video...'
+                    : `Render ${renderQuality} Karaoke MP4`
+                }}
+              </span>
+              <span
+                v-if="project.isRenderingMp4 && project.renderProgress > 0"
+                class="tabular-nums text-brand-purple font-bold"
+              >
+                {{ Math.round(project.renderProgress) }}%
+              </span>
             </span>
           </button>
 

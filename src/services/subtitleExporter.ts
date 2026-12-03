@@ -4,6 +4,14 @@ import type {
   TrackTimingMode,
   TrackVisualStyle,
 } from './alignmentEngine';
+import {
+  DEFAULT_KARAOKE_FONT,
+  KARAOKE_FONTS,
+  getCssFontStack,
+  normalizeKaraokeFont,
+} from './karaokeFonts.ts';
+
+export { DEFAULT_KARAOKE_FONT, KARAOKE_FONTS, getCssFontStack, normalizeKaraokeFont };
 
 export interface KaraokeVisualOptions {
   aspectRatio: '4:3' | '16:9';
@@ -131,6 +139,7 @@ export interface ScheduledKaraokeLine {
   activeColor?: string;
   fontScale?: number;
   highlightMode?: TrackHighlightMode;
+  fontFamily?: string;
 }
 
 export interface TitleCardWindow {
@@ -920,6 +929,7 @@ export function buildMultiTrackPresentationTimeline(params: {
               activeColor: primary.style.activeColor,
               fontScale: primary.style.fontScale,
               highlightMode: primary.style.highlightMode,
+              fontFamily: normalizeKaraokeFont(primary.style.fontFamily),
             }
       ),
     };
@@ -1013,6 +1023,7 @@ export function buildMultiTrackPresentationTimeline(params: {
           activeColor: entry.track.style.activeColor,
           fontScale: entry.track.style.fontScale,
           highlightMode: entry.track.style.highlightMode,
+          fontFamily: normalizeKaraokeFont(entry.track.style.fontFamily),
         });
       });
     }
@@ -1210,6 +1221,7 @@ export function buildMultiTrackPresentationTimeline(params: {
         activeColor: b.track.style.activeColor,
         fontScale: b.track.style.fontScale,
         highlightMode: b.track.style.highlightMode,
+        fontFamily: normalizeKaraokeFont(b.track.style.fontFamily),
       });
     });
   }
@@ -1404,6 +1416,7 @@ export function generateAssSubtitle(params: {
   const marginR = Math.max(20, Math.round((1 - (options.boxLeft + options.boxWidth)) * playResX));
 
   const track0Style = tracks?.[0]?.style;
+  const track0Font = normalizeKaraokeFont(track0Style?.fontFamily);
   const track0PrimaryAss = track0Style ? hexToAssColor(track0Style.activeColor, '00') : primaryAss;
   const track0SizePx = track0Style
     ? Math.max(14, Math.round(fontSizePx * track0Style.fontScale))
@@ -1417,10 +1430,10 @@ export function generateAssSubtitle(params: {
   const bugOutlinePx = Math.max(1.2, Number((outlinePx * 0.4).toFixed(1)));
 
   const styles: string[] = [
-    `Style: Karaoke,Helvetica Neue,${track0SizePx},${track0PrimaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${track0OutlinePx},0,5,${marginL},${marginR},20,1`,
-    `Style: Banner,Helvetica Neue,${fontSizePx},${primaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${outlinePx},0,5,${marginL},${marginR},20,1`,
-    `Style: TitleCard,Helvetica Neue,${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
-    `Style: ArtistCard,Helvetica Neue,${Math.round(fontSizePx * 0.78)},${primaryAss},${primaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${Math.max(0, Number((outlinePx * 0.8).toFixed(1)))},0,5,60,60,20,1`,
+    `Style: Karaoke,${track0Font},${track0SizePx},${track0PrimaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${track0OutlinePx},0,5,${marginL},${marginR},20,1`,
+    `Style: Banner,${DEFAULT_KARAOKE_FONT},${fontSizePx},${primaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${outlinePx},0,5,${marginL},${marginR},20,1`,
+    `Style: TitleCard,${DEFAULT_KARAOKE_FONT},${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
+    `Style: ArtistCard,${DEFAULT_KARAOKE_FONT},${Math.round(fontSizePx * 0.78)},${primaryAss},${primaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${Math.max(0, Number((outlinePx * 0.8).toFixed(1)))},0,5,60,60,20,1`,
     `Style: IntroStaff,Helvetica Neue,20,&H1CFFF6EB,&H1CFFF6EB,${hexToAssColor(options.outlineColor, '40')},&H80000000,0,0,0,0,100,100,0,0,1,1.8,0,7,0,0,0,1`,
     `Style: IntroClef,Apple Symbols,${Math.round(fontSizePx * 1.85)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,0,0,0,0,100,100,0,0,1,${Math.max(1.8, Number((outlinePx * 0.55).toFixed(1)))},0,5,40,40,20,1`,
     `Style: IntroBrand,Snell Roundhand,${Math.round(fontSizePx * 2.15)},&H08FFF9F2,&H08FFF9F2,${hexToAssColor(options.outlineColor, '38')},&H80000000,-1,0,0,0,100,100,1.5,0,1,${Math.max(2.0, Number((outlinePx * 0.65).toFixed(1)))},0,5,40,40,20,1`,
@@ -1431,13 +1444,14 @@ export function generateAssSubtitle(params: {
   if (tracks && tracks.length > 1) {
     for (let tIdx = 1; tIdx < tracks.length; tIdx++) {
       const tr = tracks[tIdx];
+      const trFont = normalizeKaraokeFont(tr.style.fontFamily);
       const trPrimary = hexToAssColor(tr.style.activeColor, '00');
       const trSizePx = Math.max(14, Math.round(fontSizePx * tr.style.fontScale));
       const trOutlinePx = options.outline
         ? Number((Math.max(1.8, trSizePx * 0.075)).toFixed(1))
         : 0;
       styles.push(
-        `Style: Karaoke${tIdx},Helvetica Neue,${trSizePx},${trPrimary},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${trOutlinePx},0,5,${marginL},${marginR},20,1`
+        `Style: Karaoke${tIdx},${trFont},${trSizePx},${trPrimary},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${trOutlinePx},0,5,${marginL},${marginR},20,1`
       );
     }
   }

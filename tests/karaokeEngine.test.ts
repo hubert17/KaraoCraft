@@ -34,6 +34,11 @@ import {
   parseAndValidateProjectJson,
 } from '../src/services/subtitleExporter.ts';
 import { KaraokeAudioEngine } from '../src/services/audioEngine.ts';
+import {
+  DEFAULT_KARAOKE_FONT,
+  KARAOKE_FONTS,
+  normalizeKaraokeFont,
+} from '../src/services/karaokeFonts.ts';
 
 const LF = String.fromCharCode(10);
 
@@ -1473,5 +1478,103 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     engine.reset();
     assert.equal(suspended, true);
     assert.equal(engine.getCurrentTime(), 0);
+  });
+
+  it('normalizes curated karaoke fonts, keeps banners and title/artist in Helvetica Neue, and renders cleanly via libass', () => {
+    assert.equal(DEFAULT_KARAOKE_FONT, 'Helvetica Neue');
+    assert.ok(KARAOKE_FONTS.length >= 10);
+    assert.equal(normalizeKaraokeFont('Arial Rounded MT Bold'), 'Arial Rounded MT Bold');
+    assert.equal(normalizeKaraokeFont('Hiragino Maru Gothic ProN'), 'Hiragino Maru Gothic ProN');
+    assert.equal(normalizeKaraokeFont('Songti SC'), 'Songti SC');
+    assert.equal(normalizeKaraokeFont('Comic Sans MS'), DEFAULT_KARAOKE_FONT);
+    assert.equal(normalizeKaraokeFont('Bad,Font\nInject'), DEFAULT_KARAOKE_FONT);
+    assert.equal(normalizeKaraokeFont(''), DEFAULT_KARAOKE_FONT);
+
+    const makeLines = (idPrefix: string, text: string) => [
+      {
+        id: `${idPrefix}-l0`,
+        frameIndex: 0,
+        text,
+        startSec: 16.0,
+        endSec: 19.0,
+        words: [{ id: `${idPrefix}-w0`, text, startSec: 16.0, endSec: 19.0 }],
+      },
+    ];
+
+    const primaryLines = makeLines('main', 'さくら');
+    const ass = generateAssSubtitle({
+      title: 'Sakura Duet',
+      artist: 'DUO',
+      options: BASE_OPTIONS,
+      durationSec: 45.0,
+      lines: primaryLines,
+      tracks: [
+        {
+          id: 't-sub',
+          name: 'Romaji',
+          isPrimary: false,
+          timingMode: 'duet',
+          style: {
+            activeColor: '#facc15',
+            fontScale: 0.85,
+            highlightMode: 'sweep',
+            fontFamily: 'Arial Rounded MT Bold',
+          },
+          lines: makeLines('sub', 'Sa ku ra'),
+        },
+        {
+          id: 't-main',
+          name: 'Lyrics',
+          isPrimary: true,
+          timingMode: 'paired',
+          style: {
+            activeColor: '#3dbeff',
+            fontScale: 1.0,
+            highlightMode: 'sweep',
+            fontFamily: 'Hiragino Maru Gothic ProN',
+          },
+          lines: primaryLines,
+        },
+      ],
+    });
+
+    assert.ok(ass.includes('Style: Karaoke,Arial Rounded MT Bold,'));
+    assert.ok(ass.includes('Style: Karaoke1,Hiragino Maru Gothic ProN,'));
+    assert.ok(ass.includes('Style: Banner,Helvetica Neue,'));
+    assert.ok(ass.includes('Style: TitleCard,Helvetica Neue,'));
+    assert.ok(ass.includes('Style: ArtistCard,Helvetica Neue,'));
+    assert.ok(ass.includes('Style: IntroBrand,Snell Roundhand,'));
+    assert.ok(ass.includes('Style: BroadcastBug,Snell Roundhand,'));
+
+    const ffmpegBin = resolveFfmpegBinary();
+    if (ffmpegBin) {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'karaocraft-font-test-'));
+      try {
+        const assFile = path.join(tmpDir, 'fonts.ass');
+        const mp4File = path.join(tmpDir, 'fonts.mp4');
+        fs.writeFileSync(assFile, ass, 'utf8');
+        execFileSync(
+          ffmpegBin,
+          [
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=black:s=640x360:d=2:r=24',
+            '-vf',
+            `ass=${assFile.replace(/:/g, '\\:')}`,
+            '-c:v',
+            'libx264',
+            '-t',
+            '2',
+            mp4File,
+          ],
+          { stdio: 'pipe' }
+        );
+        assert.ok(fs.existsSync(mp4File) && fs.statSync(mp4File).size > 1024);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
   });
 });

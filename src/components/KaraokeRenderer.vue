@@ -12,6 +12,7 @@ import {
   type ScheduledKaraokeLine,
 } from '../services/subtitleExporter';
 import type { AlignedLyricLine, WordSegment } from '../services/alignmentEngine';
+import { DEFAULT_KARAOKE_FONT, getCssFontStack, normalizeKaraokeFont } from '../services/karaokeFonts';
 
 const props = withDefaults(
   defineProps<{
@@ -26,6 +27,7 @@ const props = withDefaults(
 );
 
 const project = useProjectStore();
+const primaryTrackFont = computed(() => normalizeKaraokeFont(project.primaryTrack?.style.fontFamily));
 const wrapRef = ref<HTMLDivElement | null>(null);
 const wrapWidthPx = ref(960);
 const stageRef = ref<HTMLDivElement | null>(null);
@@ -212,6 +214,7 @@ const displayedStageLines = computed<RenderedStageLine[]>(() => {
         activeColor: project.tracks[0]?.style.activeColor ?? project.options.activeColor,
         fontScale: project.tracks[0]?.style.fontScale ?? 1,
         highlightMode: project.tracks[0]?.style.highlightMode ?? 'sweep',
+        fontFamily: normalizeKaraokeFont(project.tracks[0]?.style.fontFamily),
       }));
     }
 
@@ -260,6 +263,7 @@ const displayedStageLines = computed<RenderedStageLine[]>(() => {
           activeColor: tr.style.activeColor,
           fontScale: tr.style.fontScale,
           highlightMode: tr.style.highlightMode,
+          fontFamily: normalizeKaraokeFont(tr.style.fontFamily),
         };
         item.topPercent = computeScheduledLineTopPercent(item);
         out.push(item);
@@ -464,6 +468,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
           class="font-bold tracking-tight leading-tight"
           :class="activeTitleCard.isIntro ? '-mt-6' : ''"
           :style="{
+            fontFamily: getCssFontStack(DEFAULT_KARAOKE_FONT),
             fontSize: `${scaledFontSizePx * 1.18}px`,
             color: project.options.unsungColor,
             ...titleGlowStyle,
@@ -475,6 +480,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
           v-if="project.artist"
           class="mt-2 font-semibold"
           :style="{
+            fontFamily: getCssFontStack(DEFAULT_KARAOKE_FONT),
             fontSize: `${scaledFontSizePx * 0.78}px`,
             color: project.options.activeColor,
             ...titleGlowStyle,
@@ -565,7 +571,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
           :style="{
             top: `${item.topPercent}%`,
             opacity: item.opacity,
-            fontFamily: `'Helvetica Neue', -apple-system, BlinkMacSystemFont, sans-serif`,
+            fontFamily: getCssFontStack(item.isBreak ? DEFAULT_KARAOKE_FONT : (item.fontFamily ?? primaryTrackFont)),
             fontSize: `${scaledFontSizePx * (item.fontScale ?? 1)}px`,
             fontWeight: project.options.bold ? 700 : 400,
           }"

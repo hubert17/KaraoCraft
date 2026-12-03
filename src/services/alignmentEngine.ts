@@ -5,6 +5,7 @@ export interface TrackVisualStyle {
   activeColor: string;
   fontScale: number;
   highlightMode: TrackHighlightMode;
+  fontFamily?: string;
 }
 
 export interface ParsedWordToken {

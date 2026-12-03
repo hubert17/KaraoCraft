@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -133,6 +133,14 @@ pub struct SetupProgressEvent {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SeparationProgressEvent {
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderProgressEvent {
     pub stage: String,
     pub percent: u8,
     pub message: String,
@@ -452,6 +460,113 @@ fn spawn_tracked_output(
     child
         .wait_with_output()
         .map_err(|e| format!("Failed waiting for {}: {}", label, e))
+}
+
+fn emit_render_progress(app: &tauri::AppHandle, stage: &str, percent: u8, message: &str) {
+    let _ = app.emit(
+        "render-progress",
+        RenderProgressEvent {
+            stage: stage.to_string(),
+            percent,
+            message: message.to_string(),
+        },
+    );
+}
+
+fn parse_ffmpeg_progress_percent(line: &str, total_duration_sec: f64) -> Option<u8> {
+    let trimmed = line.trim();
+    if trimmed == "progress=end" {
+        return Some(98);
+    }
+
+    let safe_total = if total_duration_sec.is_finite() && total_duration_sec > 0.1 {
+        total_duration_sec
+    } else {
+        0.1
+    };
+
+    if let Some(raw_us) = trimmed.strip_prefix("out_time_us=") {
+        if let Ok(us) = raw_us.trim().parse::<i64>() {
+            if us >= 0 {
+                let sec = (us as f64) / 1_000_000.0;
+                let ratio = (sec / safe_total).clamp(0.0, 1.0);
+                return Some((8.0 + ratio * 88.0).round() as u8);
+            }
+        }
+        return None;
+    }
+
+    if let Some(raw_time) = trimmed.strip_prefix("out_time=") {
+        let mut parts = raw_time.trim().split(':');
+        if let (Some(h), Some(m), Some(s), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        {
+            if let (Ok(hv), Ok(mv), Ok(sv)) =
+                (h.parse::<f64>(), m.parse::<f64>(), s.parse::<f64>())
+            {
+                let sec = hv * 3600.0 + mv * 60.0 + sv;
+                if sec.is_finite() && sec >= 0.0 {
+                    let ratio = (sec / safe_total).clamp(0.0, 1.0);
+                    return Some((8.0 + ratio * 88.0).round() as u8);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn run_ffmpeg_with_progress(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    cmd: &mut Command,
+    total_duration_sec: f64,
+    label: &str,
+) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child: Child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to launch {}: {}", label, e))?;
+    let _pid_guard = PidGuard::register(state, child.id());
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("Failed to capture stdout for {}", label))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| format!("Failed to capture stderr for {}", label))?;
+
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+
+    let mut last_pct: u8 = 8;
+    let reader = BufReader::new(stdout);
+    for line_res in reader.lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        if let Some(pct) = parse_ffmpeg_progress_percent(&line, total_duration_sec) {
+            if pct > last_pct {
+                last_pct = pct;
+                if pct >= 97 {
+                    emit_render_progress(app, "finalizing", pct, "Finalizing video...");
+                } else {
+                    emit_render_progress(app, "rendering", pct, "Rendering video...");
+                }
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for {}: {}", label, e))?;
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    Ok((status, stderr_bytes))
 }
 
 fn app_runtime_dir() -> PathBuf {
@@ -2173,6 +2288,7 @@ async fn render_karaoke_mp4(
         }
         let duration = request.duration_sec.max(1.0);
         let duration_str = format!("{:.3}", duration);
+        emit_render_progress(&app, "preparing", 2, "Preparing video...");
 
         let stamp = unique_stamp();
         let work_dir = env::temp_dir().join(format!("karaocraft_render_{}", stamp));
@@ -2342,6 +2458,7 @@ async fn render_karaoke_mp4(
 
         let mut prepared_bg_path: Option<PathBuf> = None;
         if let Some(ref raw_bg_path) = raw_bg_input {
+            emit_render_progress(&app, "preparing", 5, "Preparing video...");
             let prep_path = work_dir.join("bg_prepared.png");
             let base_color_1s = format!(
                 "color=c=0x{}:s={}x{}:r=1:d=1",
@@ -2379,7 +2496,9 @@ async fn render_karaoke_mp4(
 
         let build_render_cmd = |video_codec_args: &[&str]| -> Command {
             let mut cmd = Command::new(&ffmpeg_path);
-            cmd.current_dir(&work_dir).arg("-y");
+            cmd.current_dir(&work_dir)
+                .arg("-y")
+                .args(["-nostats", "-progress", "pipe:1"]);
             if let Some(ref bg_img) = prepared_bg_path {
                 cmd.args(["-loop", "1", "-framerate", "30", "-t", &duration_str, "-i"])
                     .arg(bg_img);
@@ -2470,31 +2589,37 @@ async fn render_karaoke_mp4(
         let state = app.state::<AppState>();
 
         // Attempt 1: Apple Silicon Hardware Encoder (h264_videotoolbox)
+        emit_render_progress(&app, "rendering", 8, "Rendering video...");
         let mut hw_cmd = build_render_cmd(&["-c:v", "h264_videotoolbox", "-b:v", bitrate]);
-        let hw_run = spawn_tracked_output(&state, &mut hw_cmd, "FFmpeg VideoToolbox render");
+        let hw_run =
+            run_ffmpeg_with_progress(&app, &state, &mut hw_cmd, duration, "video render");
 
-        if let Ok(out) = hw_run {
-            if out.status.success() && output_path.is_file() {
+        if let Ok((status, stderr_bytes)) = hw_run {
+            if status.success() && output_path.is_file() {
+                emit_render_progress(&app, "done", 100, "Video rendered!");
                 return Ok(RenderMp4Response {
                     output_path: output_path.to_string_lossy().to_string(),
                     encoder_used: "Apple VideoToolbox (Hardware H.264)".to_string(),
                 });
             }
-            let hw_tail = format_tail(&out.stderr);
+            let hw_tail = format_tail(&stderr_bytes);
             if !is_encoder_fallback_error(&hw_tail) {
-                return Err(format!("FFmpeg video render failed:\n{}", hw_tail));
+                return Err(format!("Video render failed:\n{}", hw_tail));
             }
         }
 
         // Attempt 2: Software libx264 fallback
+        emit_render_progress(&app, "rendering", 8, "Rendering video...");
         let mut sw_cmd = build_render_cmd(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]);
-        let sw_run = spawn_tracked_output(&state, &mut sw_cmd, "FFmpeg libx264 render")?;
+        let (sw_status, sw_stderr) =
+            run_ffmpeg_with_progress(&app, &state, &mut sw_cmd, duration, "video render")?;
 
-        if !sw_run.status.success() {
-            let tail = format_tail(&sw_run.stderr);
-            return Err(format!("FFmpeg video render failed:\n{}", tail));
+        if !sw_status.success() {
+            let tail = format_tail(&sw_stderr);
+            return Err(format!("Video render failed:\n{}", tail));
         }
 
+        emit_render_progress(&app, "done", 100, "Video rendered!");
         Ok(RenderMp4Response {
             output_path: output_path.to_string_lossy().to_string(),
             encoder_used: "libx264 (Software H.264)".to_string(),
@@ -3897,5 +4022,15 @@ mod tests {
             serde_json::from_slice(&out.stdout).expect("parse python output");
         assert!(parsed["v"].as_str().unwrap().contains("_(Vocals)_bs_roformer"));
         assert!(parsed["o"].as_str().unwrap().contains("_(Instrumental)_bs_roformer"));
+    }
+
+    #[test]
+    fn parse_ffmpeg_progress_percent_maps_time_and_end_cleanly() {
+        assert_eq!(parse_ffmpeg_progress_percent("out_time_us=0", 100.0), Some(8));
+        assert_eq!(parse_ffmpeg_progress_percent("out_time_us=50000000", 100.0), Some(52));
+        assert_eq!(parse_ffmpeg_progress_percent("out_time=00:01:40.000", 100.0), Some(96));
+        assert_eq!(parse_ffmpeg_progress_percent("out_time_us=N/A", 100.0), None);
+        assert_eq!(parse_ffmpeg_progress_percent("progress=end", 100.0), Some(98));
+        assert_eq!(parse_ffmpeg_progress_percent("fps=60.0", 100.0), None);
     }
 }

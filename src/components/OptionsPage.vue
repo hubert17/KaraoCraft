@@ -2,6 +2,14 @@
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useProjectStore } from '../stores/projectStore';
 import KaraokeRenderer from './KaraokeRenderer.vue';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { KARAOKE_FONTS, normalizeKaraokeFont } from '../services/karaokeFonts';
 import { Minus, Plus } from '@lucide/vue';
 
 const project = useProjectStore();
@@ -223,7 +231,10 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
           </div>
 
           <!-- Card 2: Text Size & Typography -->
-          <div class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-5 space-y-5">
+          <div
+            class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-5"
+            :class="project.tracks.length <= 1 ? 'space-y-3.5' : 'space-y-5'"
+          >
             <h3 class="text-lg font-bold text-slate-900 border-b border-slate-100 pb-2">
               Typography
             </h3>
@@ -312,6 +323,37 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                   On
                 </button>
               </div>
+            </div>
+
+            <!-- Adaptive Font Selector (single-track mode) -->
+            <div v-if="project.tracks.length <= 1" class="flex items-center justify-between gap-3">
+              <span class="text-base font-medium text-slate-800">Font</span>
+              <Select
+                :model-value="normalizeKaraokeFont(project.tracks[0]?.style.fontFamily)"
+                @update:model-value="
+                  (v) => {
+                    if (v != null) project.setTrackStyle(0, { fontFamily: String(v) });
+                  }
+                "
+              >
+                <SelectTrigger
+                  aria-label="Karaoke Font"
+                  class="h-10 w-[180px] rounded-xl border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 cursor-pointer"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="rounded-xl">
+                  <SelectItem
+                    v-for="font in KARAOKE_FONTS"
+                    :key="font.value"
+                    :value="font.value"
+                    class="cursor-pointer"
+                  >
+                    <span :style="{ fontFamily: font.cssStack }">{{ font.label }}</span>
+                    <span class="ml-2 text-[11px] font-normal text-slate-400">{{ font.tag }}</span>
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
@@ -441,6 +483,37 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 {{ getSectionLabel(idx) }}
               </span>
             </button>
+
+            <!-- Track Font Selector next to Lyrics pills -->
+            <div class="ml-2 pl-2.5 border-l border-slate-200 flex items-center gap-2">
+              <span class="text-xs font-semibold text-slate-600">Font:</span>
+              <Select
+                :model-value="normalizeKaraokeFont(project.tracks[getSafeColorTabIdx()]?.style.fontFamily)"
+                @update:model-value="
+                  (v) => {
+                    if (v != null) project.setTrackStyle(getSafeColorTabIdx(), { fontFamily: String(v) });
+                  }
+                "
+              >
+                <SelectTrigger
+                  aria-label="Track Karaoke Font"
+                  class="h-8 min-w-[175px] rounded-lg border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 cursor-pointer"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="rounded-xl">
+                  <SelectItem
+                    v-for="font in KARAOKE_FONTS"
+                    :key="font.value"
+                    :value="font.value"
+                    class="cursor-pointer"
+                  >
+                    <span :style="{ fontFamily: font.cssStack }">{{ font.label }}</span>
+                    <span class="ml-2 text-[11px] font-normal text-slate-400">{{ font.tag }}</span>
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-4">

@@ -32,6 +32,7 @@ import {
   type PresentationTrackInput,
   type SerializedLyricsTrack,
 } from '../services/subtitleExporter';
+import { DEFAULT_KARAOKE_FONT, normalizeKaraokeFont } from '../services/karaokeFonts';
 
 export interface LyricsTrack {
   id: string;
@@ -105,6 +106,12 @@ interface RenderMp4Response {
   encoderUsed: string;
 }
 
+interface RenderProgressEvent {
+  stage: string;
+  percent: number;
+  message: string;
+}
+
 interface OpenedProjectFile {
   filePath: string;
   content: string;
@@ -156,9 +163,9 @@ export const useProjectStore = defineStore('project', () => {
   });
 
   const DEFAULT_TRACK_STYLES: TrackVisualStyle[] = [
-    { activeColor: '#3dbeff', fontScale: 1.0, highlightMode: 'sweep' },
-    { activeColor: '#facc15', fontScale: 0.8, highlightMode: 'sweep' },
-    { activeColor: '#34d399', fontScale: 0.8, highlightMode: 'sweep' },
+    { activeColor: '#3dbeff', fontScale: 1.0, highlightMode: 'sweep', fontFamily: DEFAULT_KARAOKE_FONT },
+    { activeColor: '#facc15', fontScale: 0.8, highlightMode: 'sweep', fontFamily: DEFAULT_KARAOKE_FONT },
+    { activeColor: '#34d399', fontScale: 0.8, highlightMode: 'sweep', fontFamily: DEFAULT_KARAOKE_FONT },
   ];
 
   function createDefaultTrack(index: number): LyricsTrack {
@@ -426,6 +433,8 @@ export const useProjectStore = defineStore('project', () => {
 
   // Export State
   const isRenderingMp4 = ref(false);
+  const renderProgress = ref(0);
+  const renderStatusMessage = ref('');
   const lastExportedMp4Path = ref<string | null>(null);
   const lastEncoderUsed = ref<string | null>(null);
   const exportError = ref<string | null>(null);
@@ -855,7 +864,11 @@ export const useProjectStore = defineStore('project', () => {
   function setTrackStyle(index: number, patch: Partial<TrackVisualStyle>) {
     const track = tracks.value[index];
     if (!track) return;
-    track.style = { ...track.style, ...patch };
+    const nextPatch: Partial<TrackVisualStyle> = { ...patch };
+    if (nextPatch.fontFamily !== undefined) {
+      nextPatch.fontFamily = normalizeKaraokeFont(nextPatch.fontFamily);
+    }
+    track.style = { ...track.style, ...nextPatch };
     if (track.isPrimary && patch.activeColor) {
       options.value.activeColor = patch.activeColor;
     }
@@ -2206,6 +2219,7 @@ export const useProjectStore = defineStore('project', () => {
             st.style?.highlightMode === 'line' || st.style?.highlightMode === 'static'
               ? st.style.highlightMode
               : 'sweep',
+          fontFamily: normalizeKaraokeFont(st.style?.fontFamily),
         };
         const tr: LyricsTrack = {
           ...base,
@@ -2232,6 +2246,7 @@ export const useProjectStore = defineStore('project', () => {
       primary.vocalFileName = typeof data.vocalFileName === 'string' ? data.vocalFileName : '';
       primary.vocalFilePath = typeof data.vocalFilePath === 'string' ? data.vocalFilePath : '';
       primary.style.activeColor = options.value.activeColor;
+      primary.style.fontFamily = DEFAULT_KARAOKE_FONT;
       tracks.value = [primary];
     }
 
@@ -2546,9 +2561,12 @@ export const useProjectStore = defineStore('project', () => {
     }
 
     isRenderingMp4.value = true;
+    renderProgress.value = 2;
+    renderStatusMessage.value = 'Preparing video...';
     exportError.value = null;
     lastExportedMp4Path.value = null;
 
+    let unlistenRender: PlatformUnlisten | null = null;
     try {
       const hasBgImage = Boolean(bgImageFile.value);
       const assContent = generateAssSubtitle({
@@ -2599,6 +2617,12 @@ export const useProjectStore = defineStore('project', () => {
       const outputFilename = `${baseTitle} (Karaoke ${quality}).mp4`;
 
       if (isTauriEnv.value) {
+        unlistenRender = await listenBackend<RenderProgressEvent>('render-progress', (ev) => {
+          renderProgress.value = Math.max(0, Math.min(100, ev.percent));
+          if (ev.message) {
+            renderStatusMessage.value = ev.message;
+          }
+        });
         const res = await invokeBackend<RenderMp4Response>('render_karaoke_mp4', {
           request: {
             assContent,
@@ -2633,7 +2657,10 @@ export const useProjectStore = defineStore('project', () => {
     } catch (err) {
       exportError.value = err instanceof Error ? err.message : String(err);
     } finally {
+      unlistenRender?.();
       isRenderingMp4.value = false;
+      renderProgress.value = 0;
+      renderStatusMessage.value = '';
     }
   }
 
@@ -2728,6 +2755,8 @@ export const useProjectStore = defineStore('project', () => {
     canUndo,
     canRedo,
     isRenderingMp4,
+    renderProgress,
+    renderStatusMessage,
     lastExportedMp4Path,
     lastEncoderUsed,
     exportError,
