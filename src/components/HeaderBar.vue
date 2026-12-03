@@ -22,6 +22,7 @@ import {
 import {
   FilePlus2,
   FolderOpen,
+  FolderArchive,
   Save,
   ArrowLeft,
   ChevronDown,
@@ -87,6 +88,10 @@ async function handleSaveAs() {
   await project.saveProjectFileAs();
 }
 
+async function handleSaveFolder() {
+  await project.saveProjectAsFolder();
+}
+
 function handleKeyDown(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     if (project.screen !== 'editor') return;
@@ -118,7 +123,7 @@ onBeforeUnmount(() => {
     <input
       ref="loadInputRef"
       type="file"
-      accept=".json,.karaocraft"
+      accept=".json,application/json"
       class="hidden"
       @change="onProjectFileChange"
     />
@@ -282,6 +287,18 @@ onBeforeUnmount(() => {
                   {{ formatShortcut('s', { shift: true }) }}
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
+              <DropdownMenuItem
+                @select="handleSaveFolder"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+              >
+                <FolderArchive class="w-4 h-4 text-slate-500 shrink-0" />
+                <div class="flex flex-col leading-tight">
+                  <span>Save As Project Folder…</span>
+                  <span class="text-[11px] font-normal text-slate-400">
+                    Copy assets into folder
+                  </span>
+                </div>
+              </DropdownMenuItem>
               <template v-if="project.projectFilePath">
                 <DropdownMenuSeparator />
                 <div
@@ -302,7 +319,7 @@ onBeforeUnmount(() => {
       v-if="project.projectFileError"
       class="mt-2.5 max-w-4xl mx-auto bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-red-800 titlebar-no-drag"
     >
-      <div class="flex items-center gap-2 font-medium">
+      <div class="flex items-center gap-2 font-medium select-text">
         <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
         <span>{{ project.projectFileError }}</span>
       </div>

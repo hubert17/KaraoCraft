@@ -34,7 +34,8 @@ export function detectVocalFilenameHint(fileName: string): 'vocal' | 'none' {
 
   // Standard vocal stem markers from UVR5, VocalDrop, Demucs, KaraoCraft, Moises, etc.
   const vocalMarkerPatterns = [
-    /[\(\[\s_-]vocals?[\)\]\s_-]?$/,
+    /^vocals?$/,
+    /[\(\[\s_-]vocals?(?:[\)\]\s_-]|$)/,
     /[\(\[]vocals?[\)\]]/,
     /\bvocal[\s_-]?stem\b/,
     /\bisolated[\s_-]?vocals?\b/,
@@ -131,16 +132,11 @@ export function classifyAudioChannels(
   let stereoDiffSamples = 0;
 
   let windowsChecked = 0;
-  for (let pos = 0; pos + windowSamples <= length && windowsChecked < maxWindows * 2; pos += stepWindows) {
-    const fIdx = Math.min(numFrames - 1, Math.floor(pos / frameSamples));
-    if (frameRms[fIdx] < activeThresh) {
-      continue;
-    }
+  const visitWindow = (pos: number) => {
     windowsChecked++;
-
     let lp1 = 0;
     let lp2 = 0;
-    const end = pos + windowSamples;
+    const end = Math.min(length, pos + windowSamples);
     for (let i = pos; i < end; i++) {
       const l = ch0[i];
       const r = ch1 ? ch1[i] : l;
@@ -159,7 +155,31 @@ export function classifyAudioChannels(
         stereoDiffSamples++;
       }
     }
+  };
+
+  for (let pos = 0; pos + windowSamples <= length; pos += stepWindows) {
+    const fIdx = Math.min(numFrames - 1, Math.floor(pos / frameSamples));
+    if (frameRms[fIdx] < activeThresh) {
+      continue;
+    }
+    visitWindow(pos);
     if (windowsChecked >= maxWindows) break;
+  }
+
+  // Fallback for sparse tracks where strided positions landed in silent gaps
+  if (windowsChecked === 0 && length >= windowSamples) {
+    let bestFrame = 0;
+    let bestRms = -1;
+    for (let f = 0; f < numFrames; f++) {
+      if (frameRms[f] > bestRms) {
+        bestRms = frameRms[f];
+        bestFrame = f;
+      }
+    }
+    if (bestRms > 1e-6) {
+      const pos = Math.max(0, Math.min(length - windowSamples, bestFrame * frameSamples));
+      visitWindow(pos);
+    }
   }
 
   const subBassRatio = totalEnergy > 1e-9 ? subBassEnergy / totalEnergy : 0;

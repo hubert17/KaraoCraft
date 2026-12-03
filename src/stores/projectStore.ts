@@ -1,12 +1,12 @@
 import { defineStore } from 'pinia';
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, markRaw } from 'vue';
 import {
   invokeBackend,
   isTauriRuntime,
   listenBackend,
   type PlatformUnlisten,
 } from '@/services/platform';
-import { audioEngine, base64ToFile, fileToBase64, type AudioMixMode } from '../services/audioEngine';
+import { audioEngine, fileToBase64, type AudioMixMode } from '../services/audioEngine';
 import type { AudioSourceClassification } from '../services/audioClassifier';
 import {
   alignLyricsWithWaveform,
@@ -110,11 +110,24 @@ interface OpenedProjectFile {
   content: string;
 }
 
-interface LocalAudioFilePayload {
+interface LocalFileMeta {
   filePath: string;
   fileName: string;
-  base64Data: string;
   mimeType: string;
+}
+
+interface CopiedAssetResult {
+  role: string;
+  trackIndex: number | null;
+  fileName: string;
+  relativePath: string;
+  absolutePath: string;
+}
+
+interface SaveProjectFolderResponse {
+  projectFilePath: string;
+  folderPath: string;
+  copiedAssets: CopiedAssetResult[];
 }
 
 const LF = String.fromCharCode(10);
@@ -405,8 +418,11 @@ export const useProjectStore = defineStore('project', () => {
   const alignmentMessage = ref('');
   const alignmentSource = ref<'mms_fa' | 'waveform' | 'manual'>('waveform');
 
-  // Undo History (JSON snapshots of lines)
+  // Undo / Redo History (JSON snapshots of lines)
   const undoStack = ref<string[]>([]);
+  const redoStack = ref<string[]>([]);
+  const canUndo = computed(() => undoStack.value.length > 0);
+  const canRedo = computed(() => redoStack.value.length > 0);
 
   // Export State
   const isRenderingMp4 = ref(false);
@@ -444,11 +460,33 @@ export const useProjectStore = defineStore('project', () => {
     }
   );
 
+  watch(
+    primaryTrack,
+    (tr) => {
+      if (tr) audioEngine.setPrimaryTrackId(tr.id);
+    },
+    { immediate: true }
+  );
+
   // Bind audioEngine time listener once
   audioEngine.subscribe((t, playing) => {
     currentTime.value = t;
     isPlaying.value = playing;
   });
+
+  async function loadBinaryMetaAsFile(meta: LocalFileMeta, kind: 'audio' | 'image'): Promise<File> {
+    const bytes = await invokeBackend<ArrayBuffer>('read_local_binary_file', {
+      filePath: meta.filePath,
+      kind,
+    });
+    return new File([bytes], meta.fileName, { type: meta.mimeType });
+  }
+
+  function revokeBgBlobUrl() {
+    if (bgImageDataUrl.value && bgImageDataUrl.value.startsWith('blob:')) {
+      URL.revokeObjectURL(bgImageDataUrl.value);
+    }
+  }
 
   const maxLinesPerFrame = computed(() => (tracks.value.length > 1 ? 2 : 8));
 
@@ -495,10 +533,17 @@ export const useProjectStore = defineStore('project', () => {
   const activeLineIndexAtPlayhead = computed(() => {
     const t = currentTime.value;
     const targetLines = tracks.value[activeTimingTrackIndex.value]?.lines ?? lines.value;
-    for (let i = 0; i < targetLines.length; i++) {
-      const l = targetLines[i];
-      if (t >= l.startSec && t <= l.endSec) {
-        return i;
+    let lo = 0;
+    let hi = targetLines.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const l = targetLines[mid];
+      if (t < l.startSec) {
+        hi = mid - 1;
+      } else if (t > l.endSec) {
+        lo = mid + 1;
+      } else {
+        return mid;
       }
     }
     return -1;
@@ -581,9 +626,9 @@ export const useProjectStore = defineStore('project', () => {
       const decoded = await audioEngine.loadVocalFile(file);
       primaryTrack.value.vocalDuration = decoded.duration;
       recomputeProjectDuration();
-      waveformPeaks.value = decoded.peaks;
+      waveformPeaks.value = markRaw(decoded.peaks);
       peaksPerSecond.value = decoded.peaksPerSecond;
-      rmsEnvelope.value = decoded.rmsEnvelope;
+      rmsEnvelope.value = markRaw(decoded.rmsEnvelope);
       rmsHz.value = decoded.rmsHz;
       currentTime.value = 0;
 
@@ -649,9 +694,9 @@ export const useProjectStore = defineStore('project', () => {
 
     try {
       const { buffer, decoded } = await audioEngine.decodeVocalTrack(file);
-      track.waveformPeaks = decoded.peaks;
+      track.waveformPeaks = markRaw(decoded.peaks);
       track.peaksPerSecond = decoded.peaksPerSecond;
-      track.rmsEnvelope = decoded.rmsEnvelope;
+      track.rmsEnvelope = markRaw(decoded.rmsEnvelope);
       track.rmsHz = decoded.rmsHz;
       track.vocalDuration = decoded.duration;
       if (opts?.skipClassify) {
@@ -688,13 +733,13 @@ export const useProjectStore = defineStore('project', () => {
     if (track.isPrimary) return browseVocalFile();
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const meta = await invokeBackend<LocalFileMeta | null>('open_audio_dialog', {
         prompt: `Select Vocal Stem for ${track.name}`,
         initialDir: track.vocalFilePath || vocalFilePath.value || lastAudioDir.value || null,
       });
-      if (!payload) return true;
-      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-      await selectTrackVocalFile(trackIndex, fileObj, payload.filePath);
+      if (!meta) return true;
+      const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+      await selectTrackVocalFile(trackIndex, fileObj, meta.filePath);
       return true;
     } catch {
       return false;
@@ -905,20 +950,21 @@ export const useProjectStore = defineStore('project', () => {
         },
       });
 
-      const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
+      const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
         filePath: res.filePath,
         fileName: null,
+        projectDir: null,
       });
-      const guideFile = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
+      const guideFile = await loadBinaryMetaAsFile(meta, 'audio');
 
       melodyGuideCache.set(cacheKey, {
         file: guideFile,
-        filePath: payload.filePath,
-        fileName: payload.fileName,
+        filePath: meta.filePath,
+        fileName: meta.fileName,
       });
       melodyGuideFile.value = guideFile;
-      melodyGuideFileName.value = payload.fileName;
-      melodyGuideFilePath.value = payload.filePath;
+      melodyGuideFileName.value = meta.fileName;
+      melodyGuideFilePath.value = meta.filePath;
       audioEngine.loadMelodyGuideFile(guideFile);
       audioEngine.setMelodyGuideGainDb(melodyGuideGainDb.value);
       if (instrumentalFile.value) {
@@ -997,14 +1043,14 @@ export const useProjectStore = defineStore('project', () => {
         !opts?.skipAutoDetectBacking
       ) {
         try {
-          const sibling = await invokeBackend<LocalAudioFilePayload | null>(
+          const sibling = await invokeBackend<LocalFileMeta | null>(
             'find_sibling_backing_vocal',
             {
               instrumentalPath: instrumentalFilePath.value,
             }
           );
           if (sibling) {
-            const bvFile = base64ToFile(sibling.base64Data, sibling.fileName, sibling.mimeType);
+            const bvFile = await loadBinaryMetaAsFile(sibling, 'audio');
             await selectBackingVocalFile(bvFile, sibling.filePath, true);
           }
         } catch {
@@ -1019,13 +1065,13 @@ export const useProjectStore = defineStore('project', () => {
   async function browseVocalFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const meta = await invokeBackend<LocalFileMeta | null>('open_audio_dialog', {
         prompt: 'Select Song or Vocal Audio File',
         initialDir: vocalFilePath.value || lastAudioDir.value || null,
       });
-      if (!payload) return true; // User cancelled dialog
-      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-      await selectVocalFile(fileObj, payload.filePath);
+      if (!meta) return true; // User cancelled dialog
+      const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+      await selectVocalFile(fileObj, meta.filePath);
       return true;
     } catch {
       return false;
@@ -1036,12 +1082,13 @@ export const useProjectStore = defineStore('project', () => {
     if (!isTauriEnv.value || !filePath.trim()) return false;
     audioError.value = null;
     try {
-      const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
+      const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
         filePath: filePath.trim(),
         fileName: null,
+        projectDir: null,
       });
-      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-      await selectVocalFile(fileObj, payload.filePath);
+      const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+      await selectVocalFile(fileObj, meta.filePath);
       return true;
     } catch (err) {
       audioError.value =
@@ -1053,13 +1100,13 @@ export const useProjectStore = defineStore('project', () => {
   async function browseInstrumentalFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const meta = await invokeBackend<LocalFileMeta | null>('open_audio_dialog', {
         prompt: 'Select Instrumental Backing Track',
         initialDir: instrumentalFilePath.value || vocalFilePath.value || lastAudioDir.value || null,
       });
-      if (!payload) return true; // User cancelled dialog
-      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-      await selectInstrumentalFile(fileObj, payload.filePath);
+      if (!meta) return true; // User cancelled dialog
+      const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+      await selectInstrumentalFile(fileObj, meta.filePath);
       return true;
     } catch {
       return false;
@@ -1069,7 +1116,7 @@ export const useProjectStore = defineStore('project', () => {
   async function browseBackingVocalFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_audio_dialog', {
+      const meta = await invokeBackend<LocalFileMeta | null>('open_audio_dialog', {
         prompt: 'Select Backing Vocals Stem (Optional)',
         initialDir:
           backingVocalFilePath.value ||
@@ -1078,9 +1125,9 @@ export const useProjectStore = defineStore('project', () => {
           lastAudioDir.value ||
           null,
       });
-      if (!payload) return true; // User cancelled dialog
-      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-      await selectBackingVocalFile(fileObj, payload.filePath, false);
+      if (!meta) return true; // User cancelled dialog
+      const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+      await selectBackingVocalFile(fileObj, meta.filePath, false);
       return true;
     } catch {
       return false;
@@ -1088,6 +1135,7 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function selectBgImageFile(file: File | null, explicitPath?: string) {
+    revokeBgBlobUrl();
     bgImageFile.value = file;
     bgImageFileName.value = file ? file.name : '';
     if (!file) {
@@ -1112,21 +1160,19 @@ export const useProjectStore = defineStore('project', () => {
       }
     }
 
-    const b64 = await fileToBase64(file);
-    const mime = file.type || 'image/png';
-    bgImageDataUrl.value = `data:${mime};base64,${b64}`;
+    bgImageDataUrl.value = URL.createObjectURL(file);
   }
 
   async function browseBgImageFile(): Promise<boolean> {
     if (!isTauriEnv.value) return false;
     try {
-      const payload = await invokeBackend<LocalAudioFilePayload | null>('open_image_dialog', {
+      const meta = await invokeBackend<LocalFileMeta | null>('open_image_dialog', {
         prompt: 'Select Background Image',
         initialDir: bgImageFilePath.value || lastImageDir.value || null,
       });
-      if (!payload) return true; // User cancelled dialog
-      const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-      await selectBgImageFile(fileObj, payload.filePath);
+      if (!meta) return true; // User cancelled dialog
+      const fileObj = await loadBinaryMetaAsFile(meta, 'image');
+      await selectBgImageFile(fileObj, meta.filePath);
       return true;
     } catch {
       return false;
@@ -1155,10 +1201,29 @@ export const useProjectStore = defineStore('project', () => {
     audioEngine.seek(sec);
   }
 
+  function captureLinesSnapshot(): string {
+    return JSON.stringify(tracks.value.map((t) => ({ id: t.id, lines: t.lines })));
+  }
+
+  function applyLinesSnapshot(snapJson: string) {
+    const parsed = JSON.parse(snapJson) as
+      | AlignedLyricLine[]
+      | { id: string; lines: AlignedLyricLine[] }[];
+    if (Array.isArray(parsed) && parsed.length > 0 && 'words' in parsed[0]) {
+      primaryTrack.value.lines = parsed as AlignedLyricLine[];
+    } else if (Array.isArray(parsed)) {
+      const snapList = parsed as { id: string; lines: AlignedLyricLine[] }[];
+      snapList.forEach((entry, idx) => {
+        const target = tracks.value.find((t) => t.id === entry.id) ?? tracks.value[idx];
+        if (target) {
+          target.lines = entry.lines;
+        }
+      });
+    }
+  }
+
   function pushUndoSnapshot() {
-    const snap = JSON.stringify(
-      tracks.value.map((t) => ({ id: t.id, lines: t.lines }))
-    );
+    const snap = captureLinesSnapshot();
     if (undoStack.value.length > 0 && undoStack.value[undoStack.value.length - 1] === snap) {
       return;
     }
@@ -1166,26 +1231,34 @@ export const useProjectStore = defineStore('project', () => {
     if (undoStack.value.length > 35) {
       undoStack.value.shift();
     }
+    redoStack.value = [];
   }
 
   function undo() {
     const prev = undoStack.value.pop();
     if (!prev) return;
     try {
-      const parsed = JSON.parse(prev) as
-        | AlignedLyricLine[]
-        | { id: string; lines: AlignedLyricLine[] }[];
-      if (Array.isArray(parsed) && parsed.length > 0 && 'words' in parsed[0]) {
-        primaryTrack.value.lines = parsed as AlignedLyricLine[];
-      } else if (Array.isArray(parsed)) {
-        const snapList = parsed as { id: string; lines: AlignedLyricLine[] }[];
-        snapList.forEach((entry, idx) => {
-          const target = tracks.value.find((t) => t.id === entry.id) ?? tracks.value[idx];
-          if (target) {
-            target.lines = entry.lines;
-          }
-        });
+      const cur = captureLinesSnapshot();
+      redoStack.value.push(cur);
+      if (redoStack.value.length > 35) {
+        redoStack.value.shift();
       }
+      applyLinesSnapshot(prev);
+    } catch {
+      // Ignore malformed snapshot
+    }
+  }
+
+  function redo() {
+    const next = redoStack.value.pop();
+    if (!next) return;
+    try {
+      const cur = captureLinesSnapshot();
+      undoStack.value.push(cur);
+      if (undoStack.value.length > 35) {
+        undoStack.value.shift();
+      }
+      applyLinesSnapshot(next);
     } catch {
       // Ignore malformed snapshot
     }
@@ -1277,9 +1350,11 @@ export const useProjectStore = defineStore('project', () => {
     if (isTauriEnv.value && systemCaps.value.alignerAvailable && targetVocal) {
       try {
         const ext = targetVocal.name.split('.').pop() || 'mp3';
-        const b64 = await fileToBase64(targetVocal);
+        const directPath = track.vocalFilePath || null;
+        const b64 = directPath ? null : await fileToBase64(targetVocal);
         const lyricWords = parseRawLyrics(track.rawLyrics).flatMap((l) => l.words);
         const resp = await invokeBackend<MmsAlignmentResponse>('align_lyrics_mms', {
+          audioPath: directPath,
           audioBase64: b64,
           audioExt: ext,
           lyricWords,
@@ -1389,6 +1464,7 @@ export const useProjectStore = defineStore('project', () => {
         tracks.value[activeTimingTrackIndex.value]?.lines ?? primary.lines;
       selectedWordId.value = activeTrackLines[0]?.words[0]?.id ?? null;
       undoStack.value = [];
+      redoStack.value = [];
       submitProgress.value = 100;
       submitStatusMessage.value = 'Ready!';
     } finally {
@@ -1459,43 +1535,34 @@ export const useProjectStore = defineStore('project', () => {
       submitProgress.value = Math.max(submitProgress.value, 84);
       submitStatusMessage.value = 'Loading stems…';
 
-      const vocalPayload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
+      const vocalMeta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
         filePath: res.vocalPath,
         fileName: null,
+        projectDir: null,
       });
-      const leadVocalFile = base64ToFile(
-        vocalPayload.base64Data,
-        vocalPayload.fileName,
-        vocalPayload.mimeType
-      );
+      const leadVocalFile = await loadBinaryMetaAsFile(vocalMeta, 'audio');
 
       if (tr.isPrimary) {
-        await selectVocalFile(leadVocalFile, vocalPayload.filePath, { skipClassify: true });
+        await selectVocalFile(leadVocalFile, vocalMeta.filePath, { skipClassify: true });
 
-        const instPayload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
+        const instMeta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
           filePath: res.instrumentalPath,
           fileName: null,
+          projectDir: null,
         });
-        const instFileObj = base64ToFile(
-          instPayload.base64Data,
-          instPayload.fileName,
-          instPayload.mimeType
-        );
-        await selectInstrumentalFile(instFileObj, instPayload.filePath, {
+        const instFileObj = await loadBinaryMetaAsFile(instMeta, 'audio');
+        await selectInstrumentalFile(instFileObj, instMeta.filePath, {
           skipAutoDetectBacking: true,
         });
 
         if (res.backingVocalPath) {
-          const bvPayload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
+          const bvMeta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
             filePath: res.backingVocalPath,
             fileName: null,
+            projectDir: null,
           });
-          const bvFileObj = base64ToFile(
-            bvPayload.base64Data,
-            bvPayload.fileName,
-            bvPayload.mimeType
-          );
-          await selectBackingVocalFile(bvFileObj, bvPayload.filePath, true);
+          const bvFileObj = await loadBinaryMetaAsFile(bvMeta, 'audio');
+          await selectBackingVocalFile(bvFileObj, bvMeta.filePath, true);
         } else {
           await selectBackingVocalFile(null);
         }
@@ -1503,7 +1570,7 @@ export const useProjectStore = defineStore('project', () => {
         lastSeparatedKey.value = sourceKey;
       } else {
         // Non-primary track: load ONLY its extracted vocal stem without replacing the main instrumental
-        await selectTrackVocalFile(trackIndex, leadVocalFile, vocalPayload.filePath, {
+        await selectTrackVocalFile(trackIndex, leadVocalFile, vocalMeta.filePath, {
           skipClassify: true,
         });
       }
@@ -1733,12 +1800,27 @@ export const useProjectStore = defineStore('project', () => {
     const nextStart = Math.max(minAllowed, Math.min(maxAllowed - minDur, rawStart));
     const nextEnd = Math.max(nextStart + minDur, Math.min(maxAllowed, rawEnd));
 
+    const oldLineStart = line.startSec;
+    const oldLineEnd = line.endSec;
+
     word.startSec = Number(nextStart.toFixed(3));
     word.endSec = Number(nextEnd.toFixed(3));
 
     line.startSec = line.words[0].startSec;
     line.endSec = line.words[line.words.length - 1].endSec;
     alignmentSource.value = 'manual';
+
+    if (targetTrack.isPrimary && (line.startSec !== oldLineStart || line.endSec !== oldLineEnd)) {
+      for (const sec of tracks.value) {
+        if (!sec.isPrimary && sec.timingMode === 'paired' && !sec.vocalFile && sec.lines[lineIdx]) {
+          sec.lines[lineIdx] = rescaleLineWordsToWindow(
+            sec.lines[lineIdx],
+            line.startSec,
+            line.endSec
+          );
+        }
+      }
+    }
   }
 
   /**
@@ -1820,7 +1902,18 @@ export const useProjectStore = defineStore('project', () => {
     }, 2800);
   }
 
-  function serializeProjectJson(): string {
+  function toPortableAssetPath(assetPath: string, assetName: string, targetProjectDir: string): string {
+    if (!assetPath) return '';
+    if (targetProjectDir && extractParentDir(assetPath) === targetProjectDir) {
+      const nameOnly = assetName || assetPath.slice(Math.max(assetPath.lastIndexOf('/'), assetPath.lastIndexOf(String.fromCharCode(92))) + 1);
+      return `./${nameOnly}`;
+    }
+    return assetPath;
+  }
+
+  function serializeProjectJson(targetProjectPath?: string | null): string {
+    const projectDir = targetProjectPath ? extractParentDir(targetProjectPath) : '';
+
     const serializedTracks: SerializedLyricsTrack[] = tracks.value.map((t) => ({
       id: t.id,
       name: t.name,
@@ -1828,7 +1921,7 @@ export const useProjectStore = defineStore('project', () => {
       timingMode: t.timingMode,
       rawLyrics: t.rawLyrics,
       vocalFileName: t.vocalFileName,
-      vocalFilePath: t.vocalFilePath,
+      vocalFilePath: toPortableAssetPath(t.vocalFilePath, t.vocalFileName, projectDir),
       style: { ...t.style },
       lines: t.lines,
     }));
@@ -1841,19 +1934,19 @@ export const useProjectStore = defineStore('project', () => {
       artist: artist.value,
       rawLyrics: rawLyrics.value,
       vocalFileName: vocalFileName.value,
-      vocalFilePath: vocalFilePath.value,
+      vocalFilePath: toPortableAssetPath(vocalFilePath.value, vocalFileName.value, projectDir),
       instrumentalFileName: instrumentalFileName.value,
-      instrumentalFilePath: instrumentalFilePath.value,
+      instrumentalFilePath: toPortableAssetPath(instrumentalFilePath.value, instrumentalFileName.value, projectDir),
       backingVocalFileName: backingVocalFileName.value,
-      backingVocalFilePath: backingVocalFilePath.value,
+      backingVocalFilePath: toPortableAssetPath(backingVocalFilePath.value, backingVocalFileName.value, projectDir),
       instrumentalGainDb: instrumentalGainDb.value,
       backingVocalGainDb: backingVocalGainDb.value,
       melodyGuideStyle: melodyGuideStyle.value,
       melodyGuideFileName: melodyGuideFileName.value,
-      melodyGuideFilePath: melodyGuideFilePath.value,
+      melodyGuideFilePath: toPortableAssetPath(melodyGuideFilePath.value, melodyGuideFileName.value, projectDir),
       melodyGuideGainDb: melodyGuideGainDb.value,
       bgImageFileName: bgImageFileName.value,
-      bgImageFilePath: bgImageFilePath.value,
+      bgImageFilePath: toPortableAssetPath(bgImageFilePath.value, bgImageFileName.value, projectDir),
       lyricsOffsetSec: lyricsOffsetSec.value,
       duration: duration.value,
       options: options.value,
@@ -1865,7 +1958,7 @@ export const useProjectStore = defineStore('project', () => {
 
   async function saveProjectFile() {
     projectFileError.value = null;
-    const content = serializeProjectJson();
+    const content = serializeProjectJson(projectFilePath.value);
 
     if (isTauriEnv.value) {
       if (projectFilePath.value) {
@@ -1894,7 +1987,7 @@ export const useProjectStore = defineStore('project', () => {
 
   async function saveProjectFileAs() {
     projectFileError.value = null;
-    const content = serializeProjectJson();
+    const content = serializeProjectJson(null);
     const safeName = sanitizeFileBase(title.value, 'KaraoCraft_Project');
     const defaultName = `${safeName}.karaocraft.json`;
 
@@ -1921,12 +2014,173 @@ export const useProjectStore = defineStore('project', () => {
     showSaveConfirmation('Saved');
   }
 
+  async function saveProjectAsFolder() {
+    projectFileError.value = null;
+    if (!isTauriEnv.value) {
+      await saveProjectFileAs();
+      return;
+    }
+
+    try {
+      const safeName = sanitizeFileBase(title.value, 'KaraoCraft_Project');
+      const defaultName = `${safeName}.karaocraft.json`;
+
+      interface AssetSpec {
+        role: string;
+        trackIndex: number | null;
+        sourcePath: string | null;
+        fallbackBase64: string | null;
+        ext: string;
+      }
+      const assets: AssetSpec[] = [];
+
+      const pushAsset = async (
+        role: string,
+        trackIndex: number | null,
+        file: File | null,
+        filePath: string,
+        fileName: string,
+        fallbackExt: string
+      ) => {
+        if (!file && !filePath) return;
+        const extSource = fileName || file?.name || filePath;
+        const dotIdx = extSource.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? extSource.slice(dotIdx + 1) : fallbackExt;
+        const sourcePath = filePath || null;
+        const fallbackBase64 = !sourcePath && file ? await fileToBase64(file) : null;
+        assets.push({
+          role,
+          trackIndex,
+          sourcePath,
+          fallbackBase64,
+          ext: ext || fallbackExt,
+        });
+      };
+
+      await pushAsset(
+        'vocal_main',
+        primaryTrackIndex.value,
+        primaryTrack.value.vocalFile,
+        primaryTrack.value.vocalFilePath,
+        primaryTrack.value.vocalFileName,
+        'flac'
+      );
+
+      let extraTrackNum = 2;
+      for (let i = 0; i < tracks.value.length; i++) {
+        const tr = tracks.value[i];
+        if (tr.isPrimary) continue;
+        if (tr.vocalFile || tr.vocalFilePath) {
+          await pushAsset(
+            `vocal_track${extraTrackNum++}`,
+            i,
+            tr.vocalFile,
+            tr.vocalFilePath,
+            tr.vocalFileName,
+            'flac'
+          );
+        }
+      }
+
+      await pushAsset(
+        'instrumental',
+        null,
+        instrumentalFile.value,
+        instrumentalFilePath.value,
+        instrumentalFileName.value,
+        'flac'
+      );
+      await pushAsset(
+        'backing_vocals',
+        null,
+        backingVocalFile.value,
+        backingVocalFilePath.value,
+        backingVocalFileName.value,
+        'flac'
+      );
+      if (melodyGuideStyle.value !== 'none' && (melodyGuideFile.value || melodyGuideFilePath.value)) {
+        await pushAsset(
+          `melody_guide_${melodyGuideStyle.value}`,
+          null,
+          melodyGuideFile.value,
+          melodyGuideFilePath.value,
+          melodyGuideFileName.value,
+          'flac'
+        );
+      }
+      await pushAsset(
+        'background',
+        null,
+        bgImageFile.value,
+        bgImageFilePath.value,
+        bgImageFileName.value,
+        'png'
+      );
+
+      const projectJson = JSON.parse(serializeProjectJson(null)) as Record<string, unknown>;
+
+      const res = await invokeBackend<SaveProjectFolderResponse | null>(
+        'save_project_folder_dialog',
+        {
+          request: {
+            defaultName,
+            currentPath: projectFilePath.value,
+            initialDir: lastProjectDir.value || null,
+            projectJson,
+            assets,
+          },
+        }
+      );
+
+      if (!res) return;
+
+      projectFilePath.value = res.projectFilePath;
+      rememberProjectPath(res.projectFilePath);
+
+      for (const copied of res.copiedAssets) {
+        if (copied.role === 'vocal_main') {
+          primaryTrack.value.vocalFilePath = copied.absolutePath;
+          primaryTrack.value.vocalFileName = copied.fileName;
+          primaryTrack.value.vocalSyncedKey = getTrackVocalKey(primaryTrack.value);
+          rememberAudioPath(copied.absolutePath);
+        } else if (copied.role.startsWith('vocal_track') && copied.trackIndex !== null) {
+          const tr = tracks.value[copied.trackIndex];
+          if (tr) {
+            tr.vocalFilePath = copied.absolutePath;
+            tr.vocalFileName = copied.fileName;
+            tr.vocalSyncedKey = getTrackVocalKey(tr);
+          }
+        } else if (copied.role === 'instrumental') {
+          instrumentalFilePath.value = copied.absolutePath;
+          instrumentalFileName.value = copied.fileName;
+        } else if (copied.role === 'backing_vocals') {
+          backingVocalFilePath.value = copied.absolutePath;
+          backingVocalFileName.value = copied.fileName;
+        } else if (copied.role.startsWith('melody_guide')) {
+          melodyGuideFilePath.value = copied.absolutePath;
+          melodyGuideFileName.value = copied.fileName;
+        } else if (copied.role === 'background') {
+          bgImageFilePath.value = copied.absolutePath;
+          bgImageFileName.value = copied.fileName;
+          rememberImagePath(copied.absolutePath);
+        }
+      }
+
+      showSaveConfirmation('Saved Folder');
+    } catch (err) {
+      projectFileError.value = err instanceof Error ? err.message : String(err);
+    }
+  }
+
   async function applyValidatedProjectJson(rawText: string, sourceFilePath?: string) {
     projectFileError.value = null;
     const data = parseAndValidateProjectJson(rawText);
 
-    // Reset any previously loaded extra vocal buffers
+    // Reset any previously loaded extra vocal buffers & blob URLs
     audioEngine.reset();
+    revokeBgBlobUrl();
+    undoStack.value = [];
+    redoStack.value = [];
 
     if (typeof data.title === 'string') title.value = data.title;
     if (typeof data.artist === 'string') artist.value = data.artist;
@@ -2045,99 +2299,132 @@ export const useProjectStore = defineStore('project', () => {
     selectedLineIndex.value = 0;
     selectedWordId.value = lines.value[0]?.words[0]?.id ?? null;
 
-    // Reload vocal & instrumental stems from their original file paths in-place (without copying or moving)
-    if (isTauriEnv.value && (vocalFilePath.value || vocalFileName.value)) {
-      try {
-        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
-          filePath: vocalFilePath.value || null,
-          fileName: vocalFileName.value || null,
-        });
-        const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-        await selectVocalFile(fileObj, payload.filePath, { skipClassify: true });
-        primaryTrack.value.vocalSyncedKey = getTrackVocalKey(primaryTrack.value);
-      } catch {
-        audioError.value = `Vocal audio file not found at saved path (${vocalFilePath.value || vocalFileName.value}). You can re-select it in the Basics tab.`;
-      }
+    if (!isTauriEnv.value) return;
+    const projectDir = sourceFilePath ? extractParentDir(sourceFilePath) || null : null;
+
+    // Reload all project assets concurrently (resolving relative ./ paths against projectDir)
+    const reloadTasks: Promise<void>[] = [];
+
+    if (vocalFilePath.value || vocalFileName.value) {
+      reloadTasks.push(
+        (async () => {
+          try {
+            const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
+              filePath: vocalFilePath.value || null,
+              fileName: vocalFileName.value || null,
+              projectDir,
+            });
+            const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+            await selectVocalFile(fileObj, meta.filePath, { skipClassify: true });
+            primaryTrack.value.vocalSyncedKey = getTrackVocalKey(primaryTrack.value);
+          } catch {
+            audioError.value = `Vocal audio file not found at saved path (${vocalFilePath.value || vocalFileName.value}). You can re-select it in the Basics tab.`;
+          }
+        })()
+      );
     }
 
-    // Reload optional extra track vocal stems (non-primary tracks)
-    if (isTauriEnv.value) {
-      for (let tIdx = 0; tIdx < tracks.value.length; tIdx++) {
-        const tr = tracks.value[tIdx];
-        if (tr.isPrimary || (!tr.vocalFilePath && !tr.vocalFileName)) continue;
-        try {
-          const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
-            filePath: tr.vocalFilePath || null,
-            fileName: tr.vocalFileName || null,
-          });
-          const fileObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-          await selectTrackVocalFile(tIdx, fileObj, payload.filePath, { skipClassify: true });
-          tr.vocalSyncedKey = getTrackVocalKey(tr);
-        } catch {
-          tr.audioError = `Vocal audio file not found (${tr.vocalFilePath || tr.vocalFileName}).`;
-        }
-      }
+    for (let tIdx = 0; tIdx < tracks.value.length; tIdx++) {
+      const tr = tracks.value[tIdx];
+      if (tr.isPrimary || (!tr.vocalFilePath && !tr.vocalFileName)) continue;
+      reloadTasks.push(
+        (async () => {
+          try {
+            const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
+              filePath: tr.vocalFilePath || null,
+              fileName: tr.vocalFileName || null,
+              projectDir,
+            });
+            const fileObj = await loadBinaryMetaAsFile(meta, 'audio');
+            await selectTrackVocalFile(tIdx, fileObj, meta.filePath, { skipClassify: true });
+            tr.vocalSyncedKey = getTrackVocalKey(tr);
+          } catch {
+            tr.audioError = `Vocal audio file not found (${tr.vocalFilePath || tr.vocalFileName}).`;
+          }
+        })()
+      );
     }
 
-    if (isTauriEnv.value && (data.instrumentalFilePath || data.instrumentalFileName)) {
-      try {
-        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
-          filePath: data.instrumentalFilePath || null,
-          fileName: data.instrumentalFileName || null,
-        });
-        const instObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-        await selectInstrumentalFile(instObj, payload.filePath, { skipAutoDetectBacking: true });
-      } catch {
-        // Non-fatal if optional instrumental stem was moved
-      }
+    if (data.instrumentalFilePath || data.instrumentalFileName) {
+      reloadTasks.push(
+        (async () => {
+          try {
+            const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
+              filePath: data.instrumentalFilePath || null,
+              fileName: data.instrumentalFileName || null,
+              projectDir,
+            });
+            const instObj = await loadBinaryMetaAsFile(meta, 'audio');
+            await selectInstrumentalFile(instObj, meta.filePath, { skipAutoDetectBacking: true });
+          } catch {
+            // Non-fatal if optional instrumental stem was moved
+          }
+        })()
+      );
     }
 
-    if (isTauriEnv.value && (data.backingVocalFilePath || data.backingVocalFileName)) {
-      try {
-        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
-          filePath: data.backingVocalFilePath || null,
-          fileName: data.backingVocalFileName || null,
-        });
-        const bvObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-        await selectBackingVocalFile(bvObj, payload.filePath, false);
-      } catch {
-        // Non-fatal if optional backing vocal stem was moved
-      }
+    if (data.backingVocalFilePath || data.backingVocalFileName) {
+      reloadTasks.push(
+        (async () => {
+          try {
+            const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
+              filePath: data.backingVocalFilePath || null,
+              fileName: data.backingVocalFileName || null,
+              projectDir,
+            });
+            const bvObj = await loadBinaryMetaAsFile(meta, 'audio');
+            await selectBackingVocalFile(bvObj, meta.filePath, false);
+          } catch {
+            // Non-fatal if optional backing vocal stem was moved
+          }
+        })()
+      );
     }
 
     if (
-      isTauriEnv.value &&
       melodyGuideStyle.value !== 'none' &&
       (data.melodyGuideFilePath || data.melodyGuideFileName)
     ) {
-      try {
-        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_audio_file', {
-          filePath: data.melodyGuideFilePath || null,
-          fileName: data.melodyGuideFileName || null,
-        });
-        const mgObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-        melodyGuideFile.value = mgObj;
-        melodyGuideFileName.value = payload.fileName;
-        melodyGuideFilePath.value = payload.filePath;
-        audioEngine.loadMelodyGuideFile(mgObj);
-        audioEngine.setMelodyGuideGainDb(melodyGuideGainDb.value);
-      } catch {
-        melodyGuideStyle.value = 'none';
-      }
+      reloadTasks.push(
+        (async () => {
+          try {
+            const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
+              filePath: data.melodyGuideFilePath || null,
+              fileName: data.melodyGuideFileName || null,
+              projectDir,
+            });
+            const mgObj = await loadBinaryMetaAsFile(meta, 'audio');
+            melodyGuideFile.value = mgObj;
+            melodyGuideFileName.value = meta.fileName;
+            melodyGuideFilePath.value = meta.filePath;
+            audioEngine.loadMelodyGuideFile(mgObj);
+            audioEngine.setMelodyGuideGainDb(melodyGuideGainDb.value);
+          } catch {
+            melodyGuideStyle.value = 'none';
+          }
+        })()
+      );
     }
 
-    if (isTauriEnv.value && (data.bgImageFilePath || data.bgImageFileName)) {
-      try {
-        const payload = await invokeBackend<LocalAudioFilePayload>('read_local_image_file', {
-          filePath: data.bgImageFilePath || null,
-          fileName: data.bgImageFileName || null,
-        });
-        const imgObj = base64ToFile(payload.base64Data, payload.fileName, payload.mimeType);
-        await selectBgImageFile(imgObj, payload.filePath);
-      } catch {
-        // Non-fatal if optional background image was moved
-      }
+    if (data.bgImageFilePath || data.bgImageFileName) {
+      reloadTasks.push(
+        (async () => {
+          try {
+            const meta = await invokeBackend<LocalFileMeta>('read_local_image_file', {
+              filePath: data.bgImageFilePath || null,
+              fileName: data.bgImageFileName || null,
+              projectDir,
+            });
+            const imgObj = await loadBinaryMetaAsFile(meta, 'image');
+            await selectBgImageFile(imgObj, meta.filePath);
+          } catch {
+            // Non-fatal if optional background image was moved
+          }
+        })()
+      );
     }
+
+    await Promise.allSettled(reloadTasks);
   }
 
   async function openProjectFromDialog() {
@@ -2161,6 +2448,7 @@ export const useProjectStore = defineStore('project', () => {
 
   function newProject() {
     audioEngine.reset();
+    revokeBgBlobUrl();
     tracks.value = [createDefaultTrack(0)];
     activeLyricsTabIndex.value = 0;
     lyricsViewMode.value = 'full';
@@ -2200,6 +2488,7 @@ export const useProjectStore = defineStore('project', () => {
     selectedLineIndex.value = 0;
     selectedWordId.value = null;
     undoStack.value = [];
+    redoStack.value = [];
     projectFilePath.value = null;
     projectSaveStatus.value = null;
     projectFileError.value = null;
@@ -2223,6 +2512,9 @@ export const useProjectStore = defineStore('project', () => {
   async function loadProjectFile(file: File) {
     projectFileError.value = null;
     try {
+      if (!file.name.toLowerCase().endsWith('.json')) {
+        throw new Error('Only .json KaraoCraft project files can be opened.');
+      }
       const text = await file.text();
       await applyValidatedProjectJson(text);
     } catch (err) {
@@ -2298,7 +2590,9 @@ export const useProjectStore = defineStore('project', () => {
           ? melodyGuideFile.value.name.split('.').pop() || 'flac'
           : null;
 
-      const bgImageBase64 = bgImageFile.value ? await fileToBase64(bgImageFile.value) : null;
+      const directBgPath = bgImageFilePath.value || null;
+      const bgImageBase64 =
+        !directBgPath && bgImageFile.value ? await fileToBase64(bgImageFile.value) : null;
       const bgImageExt = bgImageFile.value ? bgImageFile.value.name.split('.').pop() || 'png' : null;
 
       const baseTitle = [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') || 'KaraoCraft';
@@ -2321,6 +2615,7 @@ export const useProjectStore = defineStore('project', () => {
             melodyGuideExt,
             melodyGuideGainDb: includeMelody ? melodyGuideGainDb.value : -3,
             bgColor: options.value.bgColor,
+            bgImagePath: directBgPath,
             bgImageBase64,
             bgImageExt,
             width,
@@ -2429,6 +2724,9 @@ export const useProjectStore = defineStore('project', () => {
     alignmentMessage,
     alignmentSource,
     undoStack,
+    redoStack,
+    canUndo,
+    canRedo,
     isRenderingMp4,
     lastExportedMp4Path,
     lastEncoderUsed,
@@ -2470,6 +2768,7 @@ export const useProjectStore = defineStore('project', () => {
     seekAudio,
     pushUndoSnapshot,
     undo,
+    redo,
     toSentenceCaseLyrics,
     toUpperCaseLyrics,
     stripSectionHeaders,
@@ -2488,6 +2787,7 @@ export const useProjectStore = defineStore('project', () => {
     exportLrcFile,
     saveProjectFile,
     saveProjectFileAs,
+    saveProjectAsFolder,
     openProjectFromDialog,
     loadProjectFile,
     newProject,

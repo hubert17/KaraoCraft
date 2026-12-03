@@ -400,7 +400,7 @@ function onSplitScroll(sourceIdx: number) {
 
                 <span
                   v-if="project.tracks.length > 1"
-                  class="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 text-slate-500"
+                  class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500"
                 >
                   {{ getSectionLabel(idx) }}
                 </span>
@@ -795,7 +795,7 @@ function onSplitScroll(sourceIdx: number) {
               </span>
               <span
                 v-if="tr.needsStemSeparation && tr.vocalFile"
-                class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-purple-100 text-brand-purple shrink-0"
+                class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-brand-purple shrink-0"
                 title="Full song detected — click Extract Vocals & Re-Sync above"
               >
                 Full

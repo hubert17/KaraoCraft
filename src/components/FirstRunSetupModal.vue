@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import {
   invokeBackend,
   listenBackend,
@@ -37,19 +37,35 @@ const progressMessage = ref('');
 const installError = ref<string | null>(null);
 const installCompleted = ref(false);
 
+let disposed = false;
 let unlistenProgress: PlatformUnlisten | null = null;
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
+
+const allReady = computed(
+  () =>
+    project.systemCaps.ffmpegAvailable &&
+    project.systemCaps.alignerAvailable &&
+    project.systemCaps.separatorAvailable
+);
 
 onMounted(async () => {
   if (project.isTauriEnv) {
-    unlistenProgress = await listenBackend<SetupProgressEvent>('setup-progress', (payload) => {
+    const unlisten = await listenBackend<SetupProgressEvent>('setup-progress', (payload) => {
       progressPercent.value = payload.percent;
       progressMessage.value = payload.message;
     });
+    if (disposed) {
+      unlisten();
+    } else {
+      unlistenProgress = unlisten;
+    }
   }
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   unlistenProgress?.();
+  if (closeTimer) clearTimeout(closeTimer);
 });
 
 async function startAutoInstall() {
@@ -65,7 +81,7 @@ async function startAutoInstall() {
     progressPercent.value = 100;
     progressMessage.value = 'All AI & video engines are ready!';
     installCompleted.value = true;
-    setTimeout(() => {
+    closeTimer = setTimeout(() => {
       showModal.value = false;
     }, 1200);
   } catch (err) {
@@ -174,7 +190,7 @@ async function startAutoInstall() {
         <!-- Error Banner -->
         <div
           v-if="installError"
-          class="bg-red-50 border border-red-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-red-800"
+          class="bg-red-50 border border-red-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-red-800 select-text"
         >
           <AlertCircle class="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <div>{{ installError }}</div>
@@ -201,7 +217,15 @@ async function startAutoInstall() {
         >
           <Loader2 v-if="isInstalling" class="w-4 h-4 animate-spin" />
           <Download v-else class="w-4 h-4" />
-          <span>{{ isInstalling ? 'Installing...' : 'Download & Install Automatically' }}</span>
+          <span>
+            {{
+              isInstalling
+                ? 'Installing...'
+                : allReady
+                  ? 'Re-Verify / Repair Engines'
+                  : 'Download & Install Automatically'
+            }}
+          </span>
         </Button>
       </DialogFooter>
     </DialogContent>

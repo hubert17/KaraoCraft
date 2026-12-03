@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useProjectStore, type MelodyGuideStyle } from '../stores/projectStore';
 import KaraokeRenderer from './KaraokeRenderer.vue';
+import VideoPreviewTransport from './VideoPreviewTransport.vue';
 import {
   Select,
   SelectContent,
@@ -16,8 +17,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import {
-  Play,
-  Pause,
   Film,
   Music,
   AudioLines,
@@ -163,13 +162,6 @@ watch(
   }
 );
 
-function formatClock(sec: number): string {
-  const clamped = Math.max(0, sec || 0);
-  const m = Math.floor(clamped / 60);
-  const s = Math.floor(clamped % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 async function handleBrowseInstrumental() {
   const handledNatively = await project.browseInstrumentalFile();
   if (!handledNatively) {
@@ -226,38 +218,9 @@ function onBgImageSelect(e: Event) {
       <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col items-center">
         <KaraokeRenderer :editable-box="false" :max-height-px="previewMaxHeightPx" />
 
-        <!-- Player Scrubber & Transport Controls -->
+        <!-- Player Scrubber & Transport Controls (isolated from form to avoid 60Hz re-renders) -->
         <div ref="transportControlsRef" class="w-full max-w-2xl mt-3 space-y-2.5">
-          <div class="flex items-center gap-3">
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <button
-                  type="button"
-                  @click="project.togglePlay()"
-                  aria-label="Play / Pause Preview"
-                  class="w-11 h-10 rounded-xl bg-brand-purple hover:bg-brand-purpleHover text-white flex items-center justify-center shadow-sm transition-colors cursor-pointer shrink-0"
-                >
-                  <Pause v-if="project.isPlaying" class="w-5 h-5 fill-current" />
-                  <Play v-else class="w-5 h-5 fill-current ml-0.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>Play / Pause Preview</TooltipContent>
-            </Tooltip>
-
-            <input
-              type="range"
-              min="0"
-              :max="Math.max(1, project.duration)"
-              step="0.05"
-              :value="project.currentTime"
-              @input="project.seekAudio(Number(($event.target as HTMLInputElement).value))"
-              class="flex-1 h-2 rounded-lg accent-brand-purple cursor-pointer"
-            />
-
-            <span class="font-mono text-base font-semibold text-slate-700 min-w-[100px] text-right">
-              {{ formatClock(project.currentTime) }} / {{ formatClock(project.duration) }}
-            </span>
-          </div>
+          <VideoPreviewTransport />
 
           <!-- Lyrics Offset + Audio Monitoring Switcher (Icon-Only) + Image Background Button -->
           <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -542,7 +505,7 @@ function onBgImageSelect(e: Event) {
                       </span>
                       <span
                         v-if="Math.abs(project.instrumentalGainDb) >= 0.05"
-                        class="text-[11px] font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-200/70 text-emerald-900"
+                        class="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-200/70 text-emerald-900"
                       >
                         {{ formatDb(project.instrumentalGainDb) }}
                       </span>
@@ -586,13 +549,13 @@ function onBgImageSelect(e: Event) {
                       </span>
                       <span
                         v-if="project.backingVocalAutoDetected"
-                        class="text-[10px] font-semibold px-1.5 py-0.2 rounded-full bg-purple-200/70 text-purple-900"
+                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-purple-200/70 text-purple-900"
                       >
                         Auto
                       </span>
                       <span
                         v-if="Math.abs(project.backingVocalGainDb) >= 0.05"
-                        class="text-[11px] font-mono font-bold px-1.5 py-0.2 rounded bg-purple-200/70 text-purple-900"
+                        class="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-200/70 text-purple-900"
                       >
                         {{ formatDb(project.backingVocalGainDb) }}
                       </span>
@@ -985,7 +948,7 @@ function onBgImageSelect(e: Event) {
               <CheckCircle2 class="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
               <div class="min-w-0">
                 <div class="font-bold text-base text-emerald-950">Video Saved to Downloads!</div>
-                <div class="text-sm font-mono text-emerald-800 break-all mt-0.5">
+                <div class="text-sm font-mono text-emerald-800 break-all mt-0.5 select-text">
                   {{ project.lastExportedMp4Path }}
                 </div>
               </div>
@@ -993,7 +956,7 @@ function onBgImageSelect(e: Event) {
             <button
               type="button"
               @click="project.revealLastMp4InFinder()"
-              class="inline-flex items-center gap-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-400 font-semibold text-sm px-3.5 py-2 rounded-lg transition-colors"
+              class="inline-flex items-center gap-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-400 font-semibold text-sm px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
             >
               <FolderOpen class="w-4 h-4" />
               <span>Show in Finder</span>
@@ -1003,7 +966,7 @@ function onBgImageSelect(e: Event) {
           <!-- Render Error / Info -->
           <div
             v-if="project.exportError"
-            class="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm text-amber-950 whitespace-pre-line"
+            class="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm text-amber-950 whitespace-pre-line select-text"
           >
             {{ project.exportError }}
           </div>

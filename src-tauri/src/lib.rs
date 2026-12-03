@@ -3,12 +3,124 @@ use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::Emitter;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager, RunEvent};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 static PREV_VERTICAL_BOUNDS: Mutex<Option<(i32, u32)>> = Mutex::new(None);
+static STAMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+const ALLOWED_AUDIO_EXTS: &[&str] = &[
+    "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aiff", "aif", "wma", "webm", "mp4", "mov",
+];
+const ALLOWED_IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "heic", "heif", "bmp", "gif", "tiff", "tif",
+];
+const ALLOWED_PROJECT_EXTS: &[&str] = &["json"];
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemCapabilities {
+    pub ffmpeg_available: bool,
+    pub ffmpeg_path: Option<String>,
+    pub libass_available: bool,
+    pub aligner_available: bool,
+    pub aligner_engine: Option<String>,
+    pub separator_available: bool,
+}
+
+#[derive(Clone)]
+struct CachedRuntime {
+    caps: SystemCapabilities,
+    ffmpeg_path: Option<PathBuf>,
+    mms_python: Option<PathBuf>,
+    separator_python: Option<PathBuf>,
+    melody_python: Option<PathBuf>,
+}
+
+#[derive(Default)]
+pub struct AppState {
+    cached_runtime: Mutex<Option<CachedRuntime>>,
+    active_pids: Mutex<Vec<u32>>,
+    setup_in_progress: AtomicBool,
+}
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct PidGuard<'a> {
+    state: &'a AppState,
+    pid: u32,
+}
+
+impl<'a> PidGuard<'a> {
+    fn register(state: &'a AppState, pid: u32) -> Self {
+        if let Ok(mut pids) = state.active_pids.lock() {
+            pids.push(pid);
+        }
+        Self { state, pid }
+    }
+}
+
+impl Drop for PidGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pids) = self.state.active_pids.lock() {
+            pids.retain(|&p| p != self.pid);
+        }
+    }
+}
+
+fn terminate_active_children(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let pids: Vec<u32> = state
+        .active_pids
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default();
+    for pid in pids {
+        let pid_str = pid.to_string();
+        let _ = Command::new("kill").args(["-TERM", &pid_str]).status();
+    }
+}
+
+fn cleanup_stale_temp_dirs() {
+    let tmp = env::temp_dir();
+    let Ok(entries) = fs::read_dir(tmp) else {
+        return;
+    };
+    let cutoff = Duration::from_secs(6 * 3600);
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("karaocraft_") || name == "karaocraft_mms_cache" {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(age) = now.duration_since(modified) {
+                    if age >= cutoff {
+                        if path.is_dir() {
+                            let _ = fs::remove_dir_all(&path);
+                        } else {
+                            let _ = fs::remove_file(&path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -24,17 +136,6 @@ pub struct SeparationProgressEvent {
     pub stage: String,
     pub percent: u8,
     pub message: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SystemCapabilities {
-    pub ffmpeg_available: bool,
-    pub ffmpeg_path: Option<String>,
-    pub libass_available: bool,
-    pub aligner_available: bool,
-    pub aligner_engine: Option<String>,
-    pub separator_available: bool,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +229,8 @@ pub struct RenderMp4Request {
     #[serde(default)]
     pub melody_guide_gain_db: Option<f64>,
     pub bg_color: String,
+    #[serde(default)]
+    pub bg_image_path: Option<String>,
     pub bg_image_base64: Option<String>,
     pub bg_image_ext: Option<String>,
     pub width: u32,
@@ -152,40 +255,53 @@ pub struct OpenedProjectFile {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LocalAudioFilePayload {
+pub struct LocalFileMeta {
     pub file_path: String,
     pub file_name: String,
-    pub base64_data: String,
     pub mime_type: String,
 }
 
-fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity((input.len() + 2) / 3 * 4);
-    let mut i = 0;
-    while i + 3 <= input.len() {
-        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
-        out.push(TABLE[((n >> 18) & 0x3f) as usize]);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize]);
-        out.push(TABLE[((n >> 6) & 0x3f) as usize]);
-        out.push(TABLE[(n & 0x3f) as usize]);
-        i += 3;
-    }
-    let rem = input.len() - i;
-    if rem == 1 {
-        let n = (input[i] as u32) << 16;
-        out.push(TABLE[((n >> 18) & 0x3f) as usize]);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize]);
-        out.push(b'=');
-        out.push(b'=');
-    } else if rem == 2 {
-        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
-        out.push(TABLE[((n >> 18) & 0x3f) as usize]);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize]);
-        out.push(TABLE[((n >> 6) & 0x3f) as usize]);
-        out.push(b'=');
-    }
-    String::from_utf8(out).unwrap_or_default()
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAssetCopySpec {
+    pub role: String,
+    #[serde(default)]
+    pub track_index: Option<usize>,
+    #[serde(default)]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    pub fallback_base64: Option<String>,
+    pub ext: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProjectFolderRequest {
+    pub default_name: String,
+    #[serde(default)]
+    pub current_path: Option<String>,
+    #[serde(default)]
+    pub initial_dir: Option<String>,
+    pub project_json: serde_json::Value,
+    pub assets: Vec<ProjectAssetCopySpec>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopiedAssetResult {
+    pub role: String,
+    pub track_index: Option<usize>,
+    pub file_name: String,
+    pub relative_path: String,
+    pub absolute_path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProjectFolderResponse {
+    pub project_file_path: String,
+    pub folder_path: String,
+    pub copied_assets: Vec<CopiedAssetResult>,
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
@@ -237,6 +353,107 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn has_allowed_extension(path: &Path, allowed: &[&str]) -> bool {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = ext.to_ascii_lowercase();
+    allowed.contains(&lower.as_str())
+}
+
+fn sanitize_ext(raw: &str, fallback: &str) -> String {
+    let ext: String = raw
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if ext.is_empty() {
+        fallback.to_string()
+    } else {
+        ext.to_ascii_lowercase()
+    }
+}
+
+fn sanitize_folder_base_name(raw: &str) -> String {
+    let mut stem = raw.trim().to_string();
+    loop {
+        let lower = stem.to_ascii_lowercase();
+        if lower.ends_with(".karaocraft.json") && stem.len() > ".karaocraft.json".len() {
+            let cut = stem.len() - ".karaocraft.json".len();
+            if stem.is_char_boundary(cut) {
+                stem.truncate(cut);
+                continue;
+            }
+        }
+        if lower.ends_with(".json") && stem.len() > ".json".len() {
+            let cut = stem.len() - ".json".len();
+            if stem.is_char_boundary(cut) {
+                stem.truncate(cut);
+                continue;
+            }
+        }
+        break;
+    }
+
+    let backslash = char::from(92);
+    let cleaned: String = stem
+        .chars()
+        .map(|c| {
+            if c == backslash || matches!(c, '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else if c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(|c: char| c == '.' || c == ' ' || c == '-');
+
+    if trimmed.is_empty() {
+        return "KaraoCraft_Project".to_string();
+    }
+
+    let mut out = String::new();
+    let mut char_count = 0usize;
+    for ch in trimmed.chars() {
+        if char_count >= 64 || out.len() + ch.len_utf8() > 120 {
+            break;
+        }
+        out.push(ch);
+        char_count += 1;
+    }
+    let final_str = out.trim_matches(|c: char| c == '.' || c == ' ' || c == '-');
+    if final_str.is_empty() {
+        "KaraoCraft_Project".to_string()
+    } else {
+        final_str.to_string()
+    }
+}
+
+fn safe_path_from_dialog(fp: FilePath) -> Result<PathBuf, String> {
+    fp.into_path()
+        .map_err(|e| format!("Selected path is not a local filesystem path: {}", e))
+}
+
+fn spawn_tracked_output(
+    state: &AppState,
+    cmd: &mut Command,
+    label: &str,
+) -> Result<Output, String> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child: Child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to launch {}: {}", label, e))?;
+    let _pid_guard = PidGuard::register(state, child.id());
+    child
+        .wait_with_output()
+        .map_err(|e| format!("Failed waiting for {}: {}", label, e))
+}
+
 fn app_runtime_dir() -> PathBuf {
     if let Ok(home) = env::var("HOME") {
         PathBuf::from(home)
@@ -246,6 +463,16 @@ fn app_runtime_dir() -> PathBuf {
     } else {
         env::temp_dir().join("com.karaocraft.app")
     }
+}
+
+fn build_enriched_path() -> String {
+    let bin_dir = app_runtime_dir().join("bin");
+    let existing_path = env::var("PATH").unwrap_or_default();
+    format!(
+        "{}:/opt/homebrew/bin:/usr/local/bin:{}",
+        bin_dir.display(),
+        existing_path
+    )
 }
 
 fn search_binary(names: &[&str]) -> Option<(String, PathBuf)> {
@@ -315,11 +542,13 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
-fn unique_stamp() -> u128 {
-    SystemTime::now()
+fn unique_stamp() -> String {
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let seq = STAMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}_{}_{}", ms, std::process::id(), seq)
 }
 
 fn find_mms_python() -> Option<PathBuf> {
@@ -339,7 +568,6 @@ fn find_mms_python() -> Option<PathBuf> {
         if !py.is_file() {
             continue;
         }
-        // Check if torchaudio and uroman are importable in this python environment
         if let Ok(status) = Command::new(&py)
             .args(["-c", "import torchaudio, uroman"])
             .status()
@@ -366,32 +594,46 @@ def compute_emissions_and_rms(audio_path, ffmpeg_bin):
     cmd = [ffmpeg_bin, "-v", "error", "-i", audio_path, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"]
     raw_pcm = subprocess.check_output(cmd)
     samples = np.frombuffer(raw_pcm, dtype=np.float32).copy()
+    if len(samples) == 0:
+        return None, None, 0.0
+    if len(samples) < 640:
+        samples = np.pad(samples, (0, 640 - len(samples)))
     duration = len(samples) / 16000.0
 
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
-    model = bundle.get_model(with_star=True).to(device)
-    model.eval()
+    def run_on_device(device):
+        model = bundle.get_model(with_star=True).to(device)
+        model.eval()
+        stride = 60 * 16000
+        pad = 80 * 320
+        emissions = []
+        with torch.inference_mode():
+            pos = 0
+            while pos < len(samples):
+                end_pos = min(len(samples), pos + stride)
+                left_pad = min(pos, pad)
+                right_pad = min(len(samples) - end_pos, pad)
+                seg = torch.from_numpy(samples[pos - left_pad : end_pos + right_pad]).unsqueeze(0).to(device)
+                if seg.size(1) < 640:
+                    seg = torch.nn.functional.pad(seg, (0, 640 - seg.size(1)))
+                em, _ = model(seg)
+                em = em[0].cpu()
+                trim_left = left_pad // 320
+                trim_right = em.size(0) - (right_pad // 320) if right_pad > 0 else em.size(0)
+                if trim_right > trim_left:
+                    emissions.append(em[trim_left:trim_right])
+                pos = end_pos
+        return torch.cat(emissions, dim=0) if emissions else None
 
-    stride = 60 * 16000
-    pad = 80 * 320
-    emissions = []
-    with torch.inference_mode():
-        pos = 0
-        while pos < len(samples):
-            end_pos = min(len(samples), pos + stride)
-            left_pad = min(pos, pad)
-            right_pad = min(len(samples) - end_pos, pad)
-            seg = torch.from_numpy(samples[pos - left_pad : end_pos + right_pad]).unsqueeze(0).to(device)
-            if seg.size(1) < 640:
-                break
-            em, _ = model(seg)
-            em = em[0].cpu()
-            trim_left = left_pad // 320
-            trim_right = em.size(0) - (right_pad // 320) if right_pad > 0 else em.size(0)
-            emissions.append(em[trim_left:trim_right])
-            pos = end_pos
-
-    emission = torch.cat(emissions, dim=0)
+    emission = None
+    if torch.backends.mps.is_available():
+        try:
+            emission = run_on_device("mps")
+        except Exception:
+            emission = None
+    if emission is None:
+        emission = run_on_device("cpu")
+    if emission is None or emission.size(0) == 0:
+        return None, None, 0.0
     num_frames = emission.size(0)
 
     hop = max(1, len(samples) // num_frames)
@@ -434,11 +676,19 @@ def main():
                 emission = em
                 smooth_rms = rms
                 duration = dur
+                try:
+                    os.utime(cache_path, None)
+                except Exception:
+                    pass
         except Exception:
             emission = None
 
     if emission is None:
         emission, smooth_rms, duration = compute_emissions_and_rms(audio_path, ffmpeg_bin)
+        if emission is None or smooth_rms is None or duration <= 0:
+            with open(out_json_path, "w", encoding="utf-8") as f:
+                json.dump([], f)
+            return
         if cache_path:
             try:
                 tmp_path = f"{cache_path}.{os.getpid()}.tmp"
@@ -547,7 +797,7 @@ fn find_separator_python() -> Option<PathBuf> {
     None
 }
 
-const STEM_SEPARATOR_SCRIPT: &str = r#"import inspect, json, logging, os, shutil, sys, time
+const STEM_SEPARATOR_SCRIPT: &str = r#"import inspect, json, logging, os, re, shutil, sys, time
 
 # Track active progress window so tqdm updates map cleanly into 0..84%
 PROGRESS_STATE = {
@@ -612,14 +862,35 @@ def resolve_outputs(files, base_dir):
 def pick_vocal_and_other(paths):
     vocal = None
     other = None
+    other_markers = ("instrumental", "no_vocals", "no vocals", "backing", "other")
+    vocal_markers = ("vocals", "vocal", "lead")
+
     for p in paths:
         name = os.path.basename(p).lower()
-        if "(vocals)" in name or "_vocals" in name or "(lead" in name:
-            vocal = p
-        elif "(instrumental)" in name or "(other)" in name or "(no_vocals)" in name or "(backing" in name:
+        # Inspect the LAST parenthesized stem tag added by audio-separator
+        # (e.g. "Song_(Vocals)_model_(Instrumental)_bs_roformer.flac" -> "instrumental")
+        tags = re.findall(r"\(([^()]+)\)", name)
+        if tags:
+            last_tag = tags[-1].strip()
+            if any(tok in last_tag for tok in other_markers):
+                other = p
+                continue
+            if any(tok in last_tag for tok in vocal_markers):
+                vocal = p
+                continue
+        last_other = max((name.rfind(tok) for tok in other_markers), default=-1)
+        last_vocal = max((name.rfind(tok) for tok in ("_vocals", "-vocals")), default=-1)
+        if last_other > last_vocal:
             other = p
+        elif last_vocal > last_other:
+            vocal = p
     if vocal is None and paths:
-        vocal = paths[0]
+        for p in paths:
+            if p != other:
+                vocal = p
+                break
+        if vocal is None:
+            vocal = paths[0]
     if other is None:
         for p in paths:
             if p != vocal:
@@ -740,25 +1011,72 @@ if __name__ == "__main__":
     main()
 "#;
 
-#[tauri::command]
-fn check_system_capabilities() -> SystemCapabilities {
+fn detect_runtime_uncached() -> CachedRuntime {
     let ffmpeg_found = search_binary(&["ffmpeg"]);
-    let libass_available = ffmpeg_found
+    let ffmpeg_path = ffmpeg_found.as_ref().map(|(_, p)| p.clone());
+    let libass_available = ffmpeg_path
         .as_ref()
-        .map(|(_, p)| check_ffmpeg_libass(p))
+        .map(|p| check_ffmpeg_libass(p))
         .unwrap_or(false);
 
-    let mms_py = find_mms_python();
-    let separator_available = find_separator_python().is_some();
+    let mms_python = find_mms_python();
+    let separator_python = find_separator_python();
+    let melody_python = if mms_python.is_some() {
+        mms_python.clone()
+    } else if separator_python.is_some() {
+        separator_python.clone()
+    } else {
+        find_melody_python()
+    };
 
-    SystemCapabilities {
-        ffmpeg_available: ffmpeg_found.is_some(),
-        ffmpeg_path: ffmpeg_found.map(|(_, p)| p.to_string_lossy().to_string()),
+    let caps = SystemCapabilities {
+        ffmpeg_available: ffmpeg_path.is_some(),
+        ffmpeg_path: ffmpeg_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
         libass_available,
-        aligner_available: mms_py.is_some(),
-        aligner_engine: mms_py.map(|_| "mms_fa".to_string()),
-        separator_available,
+        aligner_available: mms_python.is_some(),
+        aligner_engine: mms_python.as_ref().map(|_| "mms_fa".to_string()),
+        separator_available: separator_python.is_some(),
+    };
+
+    CachedRuntime {
+        caps,
+        ffmpeg_path,
+        mms_python,
+        separator_python,
+        melody_python,
     }
+}
+
+fn get_or_refresh_runtime(app: &tauri::AppHandle, force_refresh: bool) -> CachedRuntime {
+    let state = app.state::<AppState>();
+    if !force_refresh {
+        if let Ok(guard) = state.cached_runtime.lock() {
+            if let Some(ref cached) = *guard {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = detect_runtime_uncached();
+    if let Ok(mut guard) = state.cached_runtime.lock() {
+        *guard = Some(fresh.clone());
+    }
+    fresh
+}
+
+fn invalidate_runtime_cache(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.cached_runtime.lock() {
+        *guard = None;
+    }
+}
+
+#[tauri::command]
+async fn check_system_capabilities(app: tauri::AppHandle) -> Result<SystemCapabilities, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(get_or_refresh_runtime(&app, false).caps))
+        .await
+        .map_err(|e| format!("System capability check panicked: {}", e))?
 }
 
 #[tauri::command]
@@ -767,25 +1085,22 @@ async fn separate_audio_stems(
     request: SeparateStemsRequest,
 ) -> Result<SeparateStemsResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(py_path) = find_separator_python() else {
-            return Err(
+        let runtime = get_or_refresh_runtime(&app, false);
+        let py_path = runtime
+            .separator_python
+            .or_else(find_separator_python)
+            .ok_or_else(|| {
                 "AI Stem Separator is not installed yet. Run First-Run Studio Setup to install audio-separator."
-                    .to_string(),
-            );
-        };
+                    .to_string()
+            })?;
 
         let stamp = unique_stamp();
         let temp_dir = env::temp_dir().join(format!("karaocraft_sep_{}", stamp));
         fs::create_dir_all(&temp_dir)
             .map_err(|e| format!("Failed to create temp separation directory: {}", e))?;
+        let _temp_guard = TempDirGuard(temp_dir.clone());
 
-        let ext = request
-            .audio_ext
-            .trim_start_matches('.')
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>();
-        let safe_ext = if ext.is_empty() { "mp3".to_string() } else { ext };
+        let safe_ext = sanitize_ext(&request.audio_ext, "mp3");
 
         let mut source_parent: Option<PathBuf> = None;
         let mut derived_stem: Option<String> = None;
@@ -843,17 +1158,12 @@ async fn separate_audio_stems(
             "fast"
         };
 
-        let bin_dir = app_runtime_dir().join("bin");
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{}",
-            bin_dir.display(),
-            existing_path
-        );
+        let enriched_path = build_enriched_path();
 
         let mut child = Command::new(&py_path)
             .env("PATH", &enriched_path)
             .env("PYTHONUNBUFFERED", "1")
+            .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
             .arg(&script_path)
             .arg(&input_audio_path)
             .arg(&output_dir)
@@ -866,16 +1176,27 @@ async fn separate_audio_stems(
             .spawn()
             .map_err(|e| format!("Failed to launch AI stem separator: {}", e))?;
 
+        let state = app.state::<AppState>();
+        let _pid_guard = PidGuard::register(&state, child.id());
+
         let stderr_handle = child.stderr.take().map(|err_pipe| {
             std::thread::spawn(move || {
                 let mut buf = String::new();
                 let mut reader = BufReader::new(err_pipe);
                 let mut line = String::new();
+                const MAX_STDERR_BYTES: usize = 65536;
                 while let Ok(n) = reader.read_line(&mut line) {
                     if n == 0 {
                         break;
                     }
                     buf.push_str(&line);
+                    if buf.len() > MAX_STDERR_BYTES {
+                        let trim_at = buf.len() - MAX_STDERR_BYTES / 2;
+                        let safe_at = (trim_at..buf.len())
+                            .find(|&idx| buf.is_char_boundary(idx))
+                            .unwrap_or(buf.len());
+                        buf.drain(..safe_at);
+                    }
                     line.clear();
                 }
                 buf
@@ -923,7 +1244,6 @@ async fn separate_audio_stems(
             .unwrap_or_default();
 
         if !status.success() || !result_json_path.is_file() {
-            let _ = fs::remove_dir_all(&temp_dir);
             let tail: String = stderr_text
                 .lines()
                 .rev()
@@ -942,7 +1262,6 @@ async fn separate_audio_stems(
 
         let raw_json = fs::read_to_string(&result_json_path)
             .map_err(|e| format!("Failed to read separator output metadata: {}", e))?;
-        let _ = fs::remove_dir_all(&temp_dir);
 
         let parsed: serde_json::Value = serde_json::from_str(&raw_json)
             .map_err(|e| format!("Failed to parse separator output metadata: {}", e))?;
@@ -1036,49 +1355,56 @@ def extract_f0_100hz(audio_16k):
         import torch
         import torchfcpe
 
-        device = "mps" if torch.backends.mps.is_available() else "cpu"
-        model = torchfcpe.spawn_bundled_infer_model(device=device)
-
-        # Process in 60s chunks with 1s overlap to keep MPS memory bounded on long songs
+        devices_to_try = ["mps", "cpu"] if torch.backends.mps.is_available() else ["cpu"]
         chunk_sec = 60
         overlap_sec = 1
         chunk_samples = chunk_sec * 16000
         overlap_samples = overlap_sec * 16000
-        f0_full = np.zeros(target_frames, dtype=np.float32)
 
-        pos = 0
-        with torch.inference_mode():
-            while pos < n_samples:
-                end_pos = min(n_samples, pos + chunk_samples)
-                left_pad = min(pos, overlap_samples)
-                right_pad = min(n_samples - end_pos, overlap_samples)
-                seg = audio_16k[pos - left_pad : end_pos + right_pad]
-                if len(seg) < 1600:
-                    break
-                t_in = torch.from_numpy(seg).float().unsqueeze(0).unsqueeze(-1).to(device)
-                f0_seg = model.infer(
-                    t_in,
-                    sr=16000,
-                    decoder_mode="local_argmax",
-                    threshold=0.008,
-                    f0_min=75.0,
-                    f0_max=1050.0,
-                    interp_uv=False,
-                )
-                f0_np = f0_seg.squeeze().detach().cpu().numpy().astype(np.float32)
-                if f0_np.ndim == 0:
-                    f0_np = np.array([float(f0_np)], dtype=np.float32)
+        last_err = None
+        for device in devices_to_try:
+            try:
+                model = torchfcpe.spawn_bundled_infer_model(device=device)
+                f0_full = np.zeros(target_frames, dtype=np.float32)
 
-                trim_l = int(round(left_pad / hop_16k))
-                out_start = int(round(pos / hop_16k))
-                out_end = min(target_frames, int(round(end_pos / hop_16k)))
-                need = out_end - out_start
-                sliced = f0_np[trim_l : trim_l + need]
-                if len(sliced) > 0:
-                    f0_full[out_start : out_start + len(sliced)] = sliced
-                pos = end_pos
+                pos = 0
+                with torch.inference_mode():
+                    while pos < n_samples:
+                        end_pos = min(n_samples, pos + chunk_samples)
+                        left_pad = min(pos, overlap_samples)
+                        right_pad = min(n_samples - end_pos, overlap_samples)
+                        seg = audio_16k[pos - left_pad : end_pos + right_pad]
+                        if len(seg) < 1600:
+                            break
+                        t_in = torch.from_numpy(seg).float().unsqueeze(0).unsqueeze(-1).to(device)
+                        f0_seg = model.infer(
+                            t_in,
+                            sr=16000,
+                            decoder_mode="local_argmax",
+                            threshold=0.008,
+                            f0_min=75.0,
+                            f0_max=1050.0,
+                            interp_uv=False,
+                        )
+                        f0_np = f0_seg.squeeze().detach().cpu().numpy().astype(np.float32)
+                        if f0_np.ndim == 0:
+                            f0_np = np.array([float(f0_np)], dtype=np.float32)
 
-        return f0_full, f"torchfcpe ({device})"
+                        trim_l = int(round(left_pad / hop_16k))
+                        out_start = int(round(pos / hop_16k))
+                        out_end = min(target_frames, int(round(end_pos / hop_16k)))
+                        need = out_end - out_start
+                        sliced = f0_np[trim_l : trim_l + need]
+                        if len(sliced) > 0:
+                            f0_full[out_start : out_start + len(sliced)] = sliced
+                        pos = end_pos
+
+                return f0_full, f"torchfcpe ({device})"
+            except Exception as err:
+                last_err = err
+                continue
+        if last_err is not None:
+            raise last_err
     except Exception:
         # Automatic zero-extra-dependency fallback using librosa.pyin
         import librosa
@@ -1109,9 +1435,13 @@ def condition_melody_controls(f0_raw, audio_16k, style):
     hop = 160
     n_frames = len(f0_raw)
 
-    # 1. Compute 100 Hz RMS solely to detect active vocal phrases
+    # 1. Compute 100 Hz RMS solely to detect active vocal phrases (vectorized)
+    full_frames = min(n_frames, len(audio_16k) // hop)
     rms = np.zeros(n_frames, dtype=np.float32)
-    for i in range(n_frames):
+    if full_frames > 0:
+        chunks = audio_16k[: full_frames * hop].reshape(full_frames, hop)
+        rms[:full_frames] = np.sqrt(np.mean(chunks * chunks, axis=1)).astype(np.float32)
+    for i in range(full_frames, n_frames):
         s = i * hop
         e = min(len(audio_16k), s + hop)
         if e > s:
@@ -1437,18 +1767,24 @@ if __name__ == "__main__":
 
 #[tauri::command]
 async fn generate_melody_guide(
+    app: tauri::AppHandle,
     request: GenerateMelodyGuideRequest,
 ) -> Result<GenerateMelodyGuideResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(py_path) = find_melody_python() else {
-            return Err(
+        let runtime = get_or_refresh_runtime(&app, false);
+        let py_path = runtime
+            .melody_python
+            .or_else(find_melody_python)
+            .ok_or_else(|| {
                 "Python AI runtime not found. Please run First-Run Studio Setup to enable Melody Guide synthesis."
-                    .to_string(),
-            );
-        };
-        let Some((_, ffmpeg_path)) = search_binary(&["ffmpeg"]) else {
-            return Err("FFmpeg was not found on your Mac. Install it via First-Run Setup.".to_string());
-        };
+                    .to_string()
+            })?;
+        let ffmpeg_path = runtime
+            .ffmpeg_path
+            .or_else(|| search_binary(&["ffmpeg"]).map(|(_, p)| p))
+            .ok_or_else(|| {
+                "FFmpeg was not found on your Mac. Install it via First-Run Setup.".to_string()
+            })?;
 
         let style = if request.style.trim().eq_ignore_ascii_case("synth") {
             "synth"
@@ -1460,14 +1796,9 @@ async fn generate_melody_guide(
         let temp_dir = env::temp_dir().join(format!("karaocraft_melody_{}", stamp));
         fs::create_dir_all(&temp_dir)
             .map_err(|e| format!("Failed to create temp melody directory: {}", e))?;
+        let _temp_guard = TempDirGuard(temp_dir.clone());
 
-        let ext = request
-            .vocal_ext
-            .trim_start_matches('.')
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>();
-        let safe_ext = if ext.is_empty() { "flac".to_string() } else { ext };
+        let safe_ext = sanitize_ext(&request.vocal_ext, "flac");
 
         let mut preferred_out_dir: Option<PathBuf> = None;
         let mut derived_stem: Option<String> = None;
@@ -1537,29 +1868,23 @@ async fn generate_melody_guide(
             .trim()
             .to_string();
 
-        let bin_dir = app_runtime_dir().join("bin");
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{}",
-            bin_dir.display(),
-            existing_path
-        );
-
-        let out = Command::new(&py_path)
-            .env("PATH", &enriched_path)
+        let enriched_path = build_enriched_path();
+        let state = app.state::<AppState>();
+        let mut cmd = Command::new(&py_path);
+        cmd.env("PATH", &enriched_path)
+            .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
             .arg(&script_path)
             .arg(&vocal_input_path)
             .arg(&inst_arg)
             .arg(style)
             .arg(&out_flac)
             .arg(&ffmpeg_path)
-            .arg(&result_json_path)
-            .output()
-            .map_err(|e| format!("Failed to launch melody guide generator: {}", e))?;
+            .arg(&result_json_path);
+
+        let out = spawn_tracked_output(&state, &mut cmd, "melody guide generator")?;
 
         if !out.status.success() || !result_json_path.is_file() {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            let _ = fs::remove_dir_all(&temp_dir);
             let tail: String = stderr
                 .lines()
                 .rev()
@@ -1578,7 +1903,6 @@ async fn generate_melody_guide(
 
         let raw_json = fs::read_to_string(&result_json_path)
             .map_err(|e| format!("Failed to read melody guide output metadata: {}", e))?;
-        let _ = fs::remove_dir_all(&temp_dir);
 
         let parsed: serde_json::Value = serde_json::from_str(&raw_json)
             .map_err(|e| format!("Failed to parse melody guide output metadata: {}", e))?;
@@ -1619,21 +1943,25 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn prune_mms_cache(cache_dir: &PathBuf, max_entries: usize) {
+fn prune_mms_cache(cache_dir: &Path, max_entries: usize) {
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return;
     };
-    let mut pt_files: Vec<(SystemTime, PathBuf)> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pt"))
-        .map(|p| {
+    let mut pt_files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if ext == "tmp" {
+            let _ = fs::remove_file(&p);
+            continue;
+        }
+        if ext == "pt" {
             let mtime = fs::metadata(&p)
                 .and_then(|m| m.modified())
                 .unwrap_or(UNIX_EPOCH);
-            (mtime, p)
-        })
-        .collect();
+            pt_files.push((mtime, p));
+        }
+    }
     if pt_files.len() <= max_entries {
         return;
     }
@@ -1645,7 +1973,9 @@ fn prune_mms_cache(cache_dir: &PathBuf, max_entries: usize) {
 
 #[tauri::command]
 async fn align_lyrics_mms(
-    audio_base64: String,
+    app: tauri::AppHandle,
+    audio_path: Option<String>,
+    audio_base64: Option<String>,
     audio_ext: String,
     lyric_words: Vec<String>,
 ) -> Result<MmsAlignmentResponse, String> {
@@ -1658,8 +1988,17 @@ async fn align_lyrics_mms(
             });
         }
 
-        let (Some(py_path), Some((_, ffmpeg_path))) =
-            (find_mms_python(), search_binary(&["ffmpeg"]))
+        let runtime = get_or_refresh_runtime(&app, false);
+        let Some(py_path) = runtime.mms_python.or_else(find_mms_python) else {
+            return Ok(MmsAlignmentResponse {
+                available: false,
+                engine: None,
+                words: Vec::new(),
+            });
+        };
+        let Some(ffmpeg_path) = runtime
+            .ffmpeg_path
+            .or_else(|| search_binary(&["ffmpeg"]).map(|(_, p)| p))
         else {
             return Ok(MmsAlignmentResponse {
                 available: false,
@@ -1672,28 +2011,49 @@ async fn align_lyrics_mms(
         let work_dir = env::temp_dir().join(format!("karaocraft_mms_{}", stamp));
         fs::create_dir_all(&work_dir)
             .map_err(|e| format!("Failed to create temp directory: {}", e))?;
+        let _temp_guard = TempDirGuard(work_dir.clone());
 
-        let ext = audio_ext
-            .trim_start_matches('.')
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>();
-        let safe_ext = if ext.is_empty() { "mp3".to_string() } else { ext };
-        let audio_path = work_dir.join(format!("vocal.{}", safe_ext));
+        let safe_ext = sanitize_ext(&audio_ext, "mp3");
 
-        let audio_bytes = decode_base64(&audio_base64)?;
-        let audio_hash = fnv1a_64(&audio_bytes);
-        fs::write(&audio_path, &audio_bytes)
-            .map_err(|e| format!("Failed to write temp audio file: {}", e))?;
+        let (resolved_audio_path, audio_hash) = if let Some(ref direct) = audio_path {
+            let p = PathBuf::from(direct.trim());
+            if p.is_file() && has_allowed_extension(&p, ALLOWED_AUDIO_EXTS) {
+                let bytes = fs::read(&p)
+                    .map_err(|e| format!("Failed to read vocal file for alignment: {}", e))?;
+                (p, fnv1a_64(&bytes))
+            } else if let Some(ref b64) = audio_base64 {
+                if b64.trim().is_empty() {
+                    return Err("No vocal audio provided for alignment.".to_string());
+                }
+                let audio_bytes = decode_base64(b64)?;
+                let hash = fnv1a_64(&audio_bytes);
+                let tmp_audio = work_dir.join(format!("vocal.{}", safe_ext));
+                fs::write(&tmp_audio, &audio_bytes)
+                    .map_err(|e| format!("Failed to write temp audio file: {}", e))?;
+                (tmp_audio, hash)
+            } else {
+                return Err("Vocal audio file not found on disk for alignment.".to_string());
+            }
+        } else if let Some(ref b64) = audio_base64 {
+            if b64.trim().is_empty() {
+                return Err("No vocal audio provided for alignment.".to_string());
+            }
+            let audio_bytes = decode_base64(b64)?;
+            let hash = fnv1a_64(&audio_bytes);
+            let tmp_audio = work_dir.join(format!("vocal.{}", safe_ext));
+            fs::write(&tmp_audio, &audio_bytes)
+                .map_err(|e| format!("Failed to write temp audio file: {}", e))?;
+            (tmp_audio, hash)
+        } else {
+            return Err("No vocal audio provided for alignment.".to_string());
+        };
 
         let cache_dir = env::temp_dir().join("karaocraft_mms_cache");
         let _ = fs::create_dir_all(&cache_dir);
-        prune_mms_cache(&cache_dir, 6);
+        prune_mms_cache(&cache_dir, 5);
         let cache_path = cache_dir.join(format!("{:016x}.pt", audio_hash));
 
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!("/opt/homebrew/bin:/usr/local/bin:{}", existing_path);
-
+        let enriched_path = build_enriched_path();
         let script_path = work_dir.join("align_mms.py");
         let words_in_path = work_dir.join("words_in.json");
         let words_out_path = work_dir.join("words_out.json");
@@ -1704,17 +2064,18 @@ async fn align_lyrics_mms(
                 .and_then(|s| fs::write(&words_in_path, s).ok())
                 .is_some()
         {
-            let run = Command::new(&py_path)
-                .env("PATH", &enriched_path)
+            let state = app.state::<AppState>();
+            let mut cmd = Command::new(&py_path);
+            cmd.env("PATH", &enriched_path)
+                .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
                 .arg(&script_path)
-                .arg(&audio_path)
+                .arg(&resolved_audio_path)
                 .arg(&words_in_path)
                 .arg(&words_out_path)
                 .arg(&ffmpeg_path)
-                .arg(&cache_path)
-                .output();
+                .arg(&cache_path);
 
-            if let Ok(out) = run {
+            if let Ok(out) = spawn_tracked_output(&state, &mut cmd, "MMS_FA aligner") {
                 if out.status.success() && words_out_path.is_file() {
                     if let Ok(raw_json) = fs::read_to_string(&words_out_path) {
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw_json) {
@@ -1729,10 +2090,12 @@ async fn align_lyrics_mms(
                                     let start = item
                                         .get("start")
                                         .and_then(|v| v.as_f64())
+                                        .filter(|v| v.is_finite())
                                         .unwrap_or(0.0);
                                     let end = item
                                         .get("end")
                                         .and_then(|v| v.as_f64())
+                                        .filter(|v| v.is_finite())
                                         .unwrap_or(start + 0.08);
                                     mms_words.push(AlignedWord {
                                         word: text,
@@ -1740,8 +2103,7 @@ async fn align_lyrics_mms(
                                         end,
                                     });
                                 }
-                                if mms_words.len() == lyric_words.len() {
-                                    let _ = fs::remove_dir_all(&work_dir);
+                                if !mms_words.is_empty() {
                                     return Ok(MmsAlignmentResponse {
                                         available: true,
                                         engine: Some("mms_fa".to_string()),
@@ -1755,7 +2117,6 @@ async fn align_lyrics_mms(
             }
         }
 
-        let _ = fs::remove_dir_all(&work_dir);
         Ok(MmsAlignmentResponse {
             available: false,
             engine: None,
@@ -1766,28 +2127,60 @@ async fn align_lyrics_mms(
     .map_err(|e| format!("MMS_FA alignment task panicked: {}", e))?
 }
 
+fn safe_clamp_f64(val: Option<f64>, default: f64, lo: f64, hi: f64) -> f64 {
+    match val {
+        Some(x) if x.is_finite() => x.clamp(lo, hi),
+        _ => default,
+    }
+}
+
+fn is_encoder_fallback_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("videotoolbox")
+        || lower.contains("vtcompression")
+        || lower.contains("unknown encoder")
+        || lower.contains("encoder")
+        || lower.contains("hardware")
+        || lower.contains("error while opening encoder")
+}
+
 #[tauri::command]
-async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Response, String> {
+async fn render_karaoke_mp4(
+    app: tauri::AppHandle,
+    request: RenderMp4Request,
+) -> Result<RenderMp4Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some((_, ffmpeg_path)) = search_binary(&["ffmpeg"]) else {
-            return Err(
+        let runtime = get_or_refresh_runtime(&app, false);
+        let ffmpeg_path = runtime
+            .ffmpeg_path
+            .or_else(|| search_binary(&["ffmpeg"]).map(|(_, p)| p))
+            .ok_or_else(|| {
                 "FFmpeg was not found on your Mac. Install it via `brew install ffmpeg`."
-                    .to_string(),
-            );
-        };
+                    .to_string()
+            })?;
+
+        if request.width < 160 || request.width > 7680 || request.height < 160 || request.height > 7680 {
+            return Err(format!(
+                "Invalid video dimensions ({}x{}). Expected 160..=7680.",
+                request.width, request.height
+            ));
+        }
+        let render_w = request.width & !1;
+        let render_h = request.height & !1;
+
+        if !request.duration_sec.is_finite() || request.duration_sec <= 0.0 {
+            return Err("Invalid song duration for video render.".to_string());
+        }
+        let duration = request.duration_sec.max(1.0);
+        let duration_str = format!("{:.3}", duration);
 
         let stamp = unique_stamp();
         let work_dir = env::temp_dir().join(format!("karaocraft_render_{}", stamp));
         fs::create_dir_all(&work_dir)
             .map_err(|e| format!("Failed to create render directory: {}", e))?;
+        let _temp_guard = TempDirGuard(work_dir.clone());
 
-        let ext = request
-            .audio_ext
-            .trim_start_matches('.')
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>();
-        let safe_ext = if ext.is_empty() { "mp3".to_string() } else { ext };
+        let safe_ext = sanitize_ext(&request.audio_ext, "mp3");
 
         let ass_path = work_dir.join("karaoke.ass");
         fs::write(&ass_path, request.ass_content.as_bytes())
@@ -1823,19 +2216,10 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             if let Some(ref bv_b64) = request.backing_vocal_base64 {
                 if !bv_b64.trim().is_empty() {
                     let bv_bytes = decode_base64(bv_b64)?;
-                    let raw_bv_ext = request
-                        .backing_vocal_ext
-                        .as_deref()
-                        .unwrap_or("flac")
-                        .trim_start_matches('.')
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric())
-                        .collect::<String>();
-                    let safe_bv_ext = if raw_bv_ext.is_empty() {
-                        "flac".to_string()
-                    } else {
-                        raw_bv_ext
-                    };
+                    let safe_bv_ext = sanitize_ext(
+                        request.backing_vocal_ext.as_deref().unwrap_or("flac"),
+                        "flac",
+                    );
                     let bv_file = work_dir.join(format!("backing.{}", safe_bv_ext));
                     fs::write(&bv_file, bv_bytes)
                         .map_err(|e| format!("Failed to write backing vocal stream: {}", e))?;
@@ -1855,19 +2239,10 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             if let Some(ref mg_b64) = request.melody_guide_base64 {
                 if !mg_b64.trim().is_empty() {
                     let mg_bytes = decode_base64(mg_b64)?;
-                    let raw_mg_ext = request
-                        .melody_guide_ext
-                        .as_deref()
-                        .unwrap_or("flac")
-                        .trim_start_matches('.')
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric())
-                        .collect::<String>();
-                    let safe_mg_ext = if raw_mg_ext.is_empty() {
-                        "flac".to_string()
-                    } else {
-                        raw_mg_ext
-                    };
+                    let safe_mg_ext = sanitize_ext(
+                        request.melody_guide_ext.as_deref().unwrap_or("flac"),
+                        "flac",
+                    );
                     let mg_file = work_dir.join(format!("melody_guide.{}", safe_mg_ext));
                     fs::write(&mg_file, mg_bytes)
                         .map_err(|e| format!("Failed to write melody guide stream: {}", e))?;
@@ -1876,10 +2251,12 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             }
         }
 
-        let audio_gain_db = request.audio_gain_db.unwrap_or(0.0).clamp(-12.0, 6.0);
-        let backing_gain_db = request.backing_vocal_gain_db.unwrap_or(0.0).clamp(-12.0, 6.0);
-        let melody_gain_db = request.melody_guide_gain_db.unwrap_or(-3.0).clamp(-9.0, 3.0);
-        let enable_limiter = audio_gain_db >= 3.0
+        let audio_gain_db = safe_clamp_f64(request.audio_gain_db, 0.0, -12.0, 6.0);
+        let backing_gain_db = safe_clamp_f64(request.backing_vocal_gain_db, 0.0, -12.0, 6.0);
+        let melody_gain_db = safe_clamp_f64(request.melody_guide_gain_db, -3.0, -9.0, 3.0);
+        let has_extra_tracks = backing_vocal_path.is_some() || melody_guide_path.is_some();
+        let enable_limiter = has_extra_tracks
+            || audio_gain_db >= 3.0
             || (backing_vocal_path.is_some() && backing_gain_db >= 3.0)
             || (melody_guide_path.is_some() && melody_gain_db >= 3.0);
 
@@ -1906,61 +2283,99 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             "000000".to_string()
         };
 
-        let duration = request.duration_sec.max(1.0);
-        let duration_str = format!("{:.3}", duration);
         let color_src = format!(
             "color=c=0x{}:s={}x{}:r=30:d={:.3}",
-            safe_hex, request.width, request.height, duration
+            safe_hex, render_w, render_h, duration
         );
 
-        // Optional Background Image pre-processing: scale to fill (maintain aspect ratio, no black bars) & center-crop
-        let mut prepared_bg_path: Option<PathBuf> = None;
-        if let Some(ref bg_b64) = request.bg_image_base64 {
-            if !bg_b64.trim().is_empty() {
-                if let Ok(bg_bytes) = decode_base64(bg_b64) {
-                    let raw_ext = request
-                        .bg_image_ext
-                        .as_deref()
-                        .unwrap_or("png")
-                        .trim_start_matches('.')
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric())
-                        .collect::<String>();
-                    let safe_img_ext = if raw_ext.is_empty() {
-                        "png".to_string()
+        // Optional Background Image pre-processing: prefer direct path, else decode Base64
+        let raw_bg_source: Option<PathBuf> = if let Some(ref direct_bg) = request.bg_image_path {
+            let p = PathBuf::from(direct_bg.trim());
+            if p.is_file() {
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(ext.as_str(), "heic" | "heif" | "tif" | "tiff") {
+                    let conv_png = work_dir.join("bg_converted.png");
+                    let sips_ok = Command::new("sips")
+                        .args(["-s", "format", "png"])
+                        .arg(&p)
+                        .arg("--out")
+                        .arg(&conv_png)
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false);
+                    if sips_ok && conv_png.is_file() {
+                        Some(conv_png)
                     } else {
-                        raw_ext
-                    };
-                    let raw_bg_path = work_dir.join(format!("bg_raw.{}", safe_img_ext));
-                    let prep_path = work_dir.join("bg_prepared.png");
-                    if fs::write(&raw_bg_path, bg_bytes).is_ok() {
-                        let base_color_1s = format!(
-                            "color=c=0x{}:s={}x{}:r=1:d=1",
-                            safe_hex, request.width, request.height
-                        );
-                        let fc = format!(
-                            "[1:v]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1[fg];[0:v][fg]overlay=0:0:shortest=1",
-                            request.width, request.height, request.width, request.height
-                        );
-                        let prep_run = Command::new(&ffmpeg_path)
-                            .current_dir(&work_dir)
-                            .args(["-y", "-f", "lavfi", "-i", &base_color_1s, "-i"])
-                            .arg(&raw_bg_path)
-                            .args(["-filter_complex", &fc, "-frames:v", "1"])
-                            .arg(&prep_path)
-                            .output();
-                        if prep_run.map(|o| o.status.success()).unwrap_or(false)
-                            && prep_path.is_file()
-                        {
-                            prepared_bg_path = Some(prep_path);
-                        }
+                        Some(p)
                     }
+                } else {
+                    Some(p)
                 }
+            } else {
+                None
             }
+        } else {
+            None
+        };
+
+        let raw_bg_input = if raw_bg_source.is_some() {
+            raw_bg_source
+        } else if let Some(ref bg_b64) = request.bg_image_base64 {
+            if !bg_b64.trim().is_empty() {
+                let bg_bytes = decode_base64(bg_b64)?;
+                let safe_img_ext =
+                    sanitize_ext(request.bg_image_ext.as_deref().unwrap_or("png"), "png");
+                let raw_bg_path = work_dir.join(format!("bg_raw.{}", safe_img_ext));
+                fs::write(&raw_bg_path, bg_bytes)
+                    .map_err(|e| format!("Failed to write background image: {}", e))?;
+                Some(raw_bg_path)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let mut prepared_bg_path: Option<PathBuf> = None;
+        if let Some(ref raw_bg_path) = raw_bg_input {
+            let prep_path = work_dir.join("bg_prepared.png");
+            let base_color_1s = format!(
+                "color=c=0x{}:s={}x{}:r=1:d=1",
+                safe_hex, render_w, render_h
+            );
+            let fc = format!(
+                "[1:v]scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1[fg];[0:v][fg]overlay=0:0:shortest=1",
+                render_w, render_h, render_w, render_h
+            );
+            let prep_out = Command::new(&ffmpeg_path)
+                .current_dir(&work_dir)
+                .args(["-y", "-f", "lavfi", "-i", &base_color_1s, "-i"])
+                .arg(raw_bg_path)
+                .args(["-filter_complex", &fc, "-frames:v", "1"])
+                .arg(&prep_path)
+                .output()
+                .map_err(|e| format!("Failed to prepare background image with FFmpeg: {}", e))?;
+            if !prep_out.status.success() || !prep_path.is_file() {
+                let err_tail = String::from_utf8_lossy(&prep_out.stderr)
+                    .lines()
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return Err(format!("Failed to prepare background image: {}", err_tail));
+            }
+            prepared_bg_path = Some(prep_path);
         }
 
         let vf_arg = "ass=karaoke.ass";
-        let bitrate = if request.height >= 1080 { "8M" } else { "4M" };
+        let bitrate = if render_h >= 1080 { "8M" } else { "4M" };
 
         let build_render_cmd = |video_codec_args: &[&str]| -> Command {
             let mut cmd = Command::new(&ffmpeg_path);
@@ -2039,29 +2454,9 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
             cmd
         };
 
-        // Attempt 1: Apple Silicon Hardware Encoder (h264_videotoolbox)
-        let hw_run = build_render_cmd(&["-c:v", "h264_videotoolbox", "-b:v", bitrate]).output();
-
-        if let Ok(out) = hw_run {
-            if out.status.success() && output_path.is_file() {
-                let _ = fs::remove_dir_all(&work_dir);
-                return Ok(RenderMp4Response {
-                    output_path: output_path.to_string_lossy().to_string(),
-                    encoder_used: "Apple VideoToolbox (Hardware H.264)".to_string(),
-                });
-            }
-        }
-
-        // Attempt 2: Software libx264 fallback
-        let sw_run = build_render_cmd(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
-            .output()
-            .map_err(|e| format!("Failed to execute FFmpeg: {}", e))?;
-
-        let _ = fs::remove_dir_all(&work_dir);
-
-        if !sw_run.status.success() {
-            let stderr = String::from_utf8_lossy(&sw_run.stderr);
-            let tail: String = stderr
+        let format_tail = |stderr_bytes: &[u8]| -> String {
+            let stderr = String::from_utf8_lossy(stderr_bytes);
+            stderr
                 .lines()
                 .rev()
                 .take(8)
@@ -2069,10 +2464,35 @@ async fn render_karaoke_mp4(request: RenderMp4Request) -> Result<RenderMp4Respon
                 .into_iter()
                 .rev()
                 .collect::<Vec<_>>()
-                .join("
-");
-            return Err(format!("FFmpeg video render failed:
-{}", tail));
+                .join("\n")
+        };
+
+        let state = app.state::<AppState>();
+
+        // Attempt 1: Apple Silicon Hardware Encoder (h264_videotoolbox)
+        let mut hw_cmd = build_render_cmd(&["-c:v", "h264_videotoolbox", "-b:v", bitrate]);
+        let hw_run = spawn_tracked_output(&state, &mut hw_cmd, "FFmpeg VideoToolbox render");
+
+        if let Ok(out) = hw_run {
+            if out.status.success() && output_path.is_file() {
+                return Ok(RenderMp4Response {
+                    output_path: output_path.to_string_lossy().to_string(),
+                    encoder_used: "Apple VideoToolbox (Hardware H.264)".to_string(),
+                });
+            }
+            let hw_tail = format_tail(&out.stderr);
+            if !is_encoder_fallback_error(&hw_tail) {
+                return Err(format!("FFmpeg video render failed:\n{}", hw_tail));
+            }
+        }
+
+        // Attempt 2: Software libx264 fallback
+        let mut sw_cmd = build_render_cmd(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]);
+        let sw_run = spawn_tracked_output(&state, &mut sw_cmd, "FFmpeg libx264 render")?;
+
+        if !sw_run.status.success() {
+            let tail = format_tail(&sw_run.stderr);
+            return Err(format!("FFmpeg video render failed:\n{}", tail));
         }
 
         Ok(RenderMp4Response {
@@ -2100,7 +2520,11 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
 
 fn find_audio_path_on_disk(file_name: &str, file_size: Option<u64>) -> Option<PathBuf> {
     let trimmed = file_name.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
         return None;
     }
 
@@ -2115,7 +2539,7 @@ fn find_audio_path_on_disk(file_name: &str, file_size: Option<u64>) -> Option<Pa
         }
     }
 
-    let escaped = trimmed.replace('\'', "\\'");
+    let escaped = trimmed.replace('\\', "\\\\").replace('\'', "\\'");
     let query = format!("kMDItemFSName == '{}'", escaped);
     if let Ok(out) = Command::new("mdfind").arg(&query).output() {
         if out.status.success() {
@@ -2137,9 +2561,84 @@ fn find_audio_path_on_disk(file_name: &str, file_size: Option<u64>) -> Option<Pa
                 }
             }
         }
+        return None;
     }
 
     candidates.into_iter().next()
+}
+
+fn resolve_asset_path(
+    file_path: Option<&str>,
+    file_name: Option<&str>,
+    project_dir: Option<&str>,
+    allowed_exts: &[&str],
+) -> Option<PathBuf> {
+    let valid_candidate = |p: PathBuf| -> Option<PathBuf> {
+        if p.is_file() && has_allowed_extension(&p, allowed_exts) {
+            Some(p)
+        } else {
+            None
+        }
+    };
+
+    if let (Some(pdir), Some(fp)) = (project_dir, file_path) {
+        let pdir_trimmed = pdir.trim();
+        let fp_trimmed = fp.trim();
+        if !pdir_trimmed.is_empty() && !fp_trimmed.is_empty() {
+            let rel_candidate = fp_trimmed.strip_prefix("./").unwrap_or(fp_trimmed);
+            let rel_path = Path::new(rel_candidate);
+            if !rel_path.is_absolute()
+                && !rel_candidate.contains("..")
+            {
+                if let Some(found) = valid_candidate(Path::new(pdir_trimmed).join(rel_path)) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+
+    if let (Some(pdir), Some(fnm)) = (project_dir, file_name) {
+        let pdir_trimmed = pdir.trim();
+        let fnm_trimmed = fnm.trim();
+        if !pdir_trimmed.is_empty()
+            && !fnm_trimmed.is_empty()
+            && !fnm_trimmed.contains("..")
+            && !fnm_trimmed.contains('/')
+            && !fnm_trimmed.contains('\\')
+        {
+            if let Some(found) = valid_candidate(Path::new(pdir_trimmed).join(fnm_trimmed)) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(fp) = file_path {
+        let trimmed = fp.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_absolute() {
+                if let Some(found) = valid_candidate(p) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+
+    if let Some(fnm) = file_name {
+        if let Some(found) = find_audio_path_on_disk(fnm, None).and_then(valid_candidate) {
+            return Some(found);
+        }
+    }
+
+    if let Some(fp) = file_path {
+        if let Some(base) = Path::new(fp.trim()).file_name().and_then(|s| s.to_str()) {
+            if let Some(found) = find_audio_path_on_disk(base, None).and_then(valid_candidate) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
 }
 
 fn infer_audio_mime(path: &Path) -> String {
@@ -2155,6 +2654,7 @@ fn infer_audio_mime(path: &Path) -> String {
         "flac" => "audio/flac".to_string(),
         "ogg" | "opus" => "audio/ogg".to_string(),
         "mp4" => "video/mp4".to_string(),
+        "webm" => "audio/webm".to_string(),
         _ => "audio/mpeg".to_string(),
     }
 }
@@ -2166,31 +2666,28 @@ fn infer_image_mime(path: &Path) -> String {
         .unwrap_or("")
         .to_lowercase();
     match ext.as_str() {
-        "png" => "image/png".to_string(),
+        "png" | "heic" | "heif" | "tif" | "tiff" => "image/png".to_string(),
         "jpg" | "jpeg" => "image/jpeg".to_string(),
         "webp" => "image/webp".to_string(),
         "gif" => "image/gif".to_string(),
         "bmp" => "image/bmp".to_string(),
-        "svg" => "image/svg+xml".to_string(),
         _ => "image/png".to_string(),
     }
 }
 
-fn read_image_payload_from_path(target_path: &Path) -> Result<LocalAudioFilePayload, String> {
+fn read_image_bytes_for_webview(target_path: &Path) -> Result<Vec<u8>, String> {
     let ext = target_path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
-        .to_lowercase();
-    let name = target_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("background.png")
-        .to_string();
+        .to_ascii_lowercase();
 
-    // If user selected HEIC/HEIF/TIFF on macOS, convert in-memory bytes via `sips` so WebView & FFmpeg render seamlessly
     if matches!(ext.as_str(), "heic" | "heif" | "tif" | "tiff") {
-        let tmp_png = env::temp_dir().join(format!("karaocraft_bg_{}.png", unique_stamp()));
+        let tmp_dir = env::temp_dir().join(format!("karaocraft_img_{}", unique_stamp()));
+        fs::create_dir_all(&tmp_dir)
+            .map_err(|e| format!("Failed to create temp image dir: {}", e))?;
+        let _guard = TempDirGuard(tmp_dir.clone());
+        let tmp_png = tmp_dir.join("converted.png");
         let sips_ok = Command::new("sips")
             .args(["-s", "format", "png"])
             .arg(target_path)
@@ -2201,73 +2698,112 @@ fn read_image_payload_from_path(target_path: &Path) -> Result<LocalAudioFilePayl
             .unwrap_or(false);
         if sips_ok && tmp_png.is_file() {
             if let Ok(png_bytes) = fs::read(&tmp_png) {
-                let _ = fs::remove_file(&tmp_png);
-                return Ok(LocalAudioFilePayload {
-                    file_path: target_path.to_string_lossy().to_string(),
-                    file_name: name,
-                    base64_data: encode_base64(&png_bytes),
-                    mime_type: "image/png".to_string(),
-                });
+                return Ok(png_bytes);
             }
-            let _ = fs::remove_file(&tmp_png);
         }
     }
 
-    let bytes = fs::read(target_path).map_err(|e| {
+    fs::read(target_path).map_err(|e| {
         format!(
             "Could not read image file '{}': {}",
             target_path.display(),
             e
         )
-    })?;
-    let mime_type = infer_image_mime(target_path);
-
-    Ok(LocalAudioFilePayload {
-        file_path: target_path.to_string_lossy().to_string(),
-        file_name: name,
-        base64_data: encode_base64(&bytes),
-        mime_type,
     })
 }
 
+fn meta_from_audio_path(target_path: &Path) -> LocalFileMeta {
+    let name = target_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audio.wav")
+        .to_string();
+    LocalFileMeta {
+        file_path: target_path.to_string_lossy().to_string(),
+        file_name: name,
+        mime_type: infer_audio_mime(target_path),
+    }
+}
+
+fn meta_from_image_path(target_path: &Path) -> LocalFileMeta {
+    let name = target_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("background.png")
+        .to_string();
+    LocalFileMeta {
+        file_path: target_path.to_string_lossy().to_string(),
+        file_name: name,
+        mime_type: infer_image_mime(target_path),
+    }
+}
+
 #[tauri::command]
-fn resolve_local_audio_path(file_name: String, file_size: Option<u64>) -> Option<String> {
-    find_audio_path_on_disk(&file_name, file_size).map(|p| p.to_string_lossy().to_string())
+async fn resolve_local_audio_path(
+    file_name: String,
+    file_size: Option<u64>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(find_audio_path_on_disk(&file_name, file_size)
+            .filter(|p| {
+                has_allowed_extension(p, ALLOWED_AUDIO_EXTS)
+                    || has_allowed_extension(p, ALLOWED_IMAGE_EXTS)
+            })
+            .map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("Resolve audio path task panicked: {}", e))?
+}
+
+#[tauri::command]
+async fn read_local_binary_file(
+    file_path: String,
+    kind: String,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(file_path.trim());
+        if !p.is_file() {
+            return Err(format!("File not found: {}", file_path));
+        }
+        let allowed = match kind.trim().to_ascii_lowercase().as_str() {
+            "image" => ALLOWED_IMAGE_EXTS,
+            _ => ALLOWED_AUDIO_EXTS,
+        };
+        if !has_allowed_extension(&p, allowed) {
+            return Err(format!("Unsupported {} file extension.", kind));
+        }
+        let bytes = if kind.trim().eq_ignore_ascii_case("image") {
+            read_image_bytes_for_webview(&p)?
+        } else {
+            fs::read(&p).map_err(|e| format!("Could not read file '{}': {}", p.display(), e))?
+        };
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| format!("Read binary file task panicked: {}", e))?
 }
 
 #[tauri::command]
 async fn read_local_image_file(
     file_path: Option<String>,
     file_name: Option<String>,
-) -> Result<LocalAudioFilePayload, String> {
+    project_dir: Option<String>,
+) -> Result<LocalFileMeta, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut resolved: Option<PathBuf> = None;
-
-        if let Some(ref fp) = file_path {
-            let p = PathBuf::from(fp.trim());
-            if p.is_file() {
-                resolved = Some(p);
-            }
-        }
-
-        if resolved.is_none() {
-            if let Some(ref fnm) = file_name {
-                resolved = find_audio_path_on_disk(fnm, None);
-            } else if let Some(ref fp) = file_path {
-                if let Some(base) = Path::new(fp).file_name().and_then(|s| s.to_str()) {
-                    resolved = find_audio_path_on_disk(base, None);
-                }
-            }
-        }
-
-        let Some(target_path) = resolved else {
+        let target_path = resolve_asset_path(
+            file_path.as_deref(),
+            file_name.as_deref(),
+            project_dir.as_deref(),
+            ALLOWED_IMAGE_EXTS,
+        )
+        .ok_or_else(|| {
             let label = file_path
                 .or(file_name)
                 .unwrap_or_else(|| "image file".to_string());
-            return Err(format!("Background image file not found at: {}", label));
-        };
+            format!("Background image file not found at: {}", label)
+        })?;
 
-        read_image_payload_from_path(&target_path)
+        Ok(meta_from_image_path(&target_path))
     })
     .await
     .map_err(|e| format!("Read image task panicked: {}", e))?
@@ -2275,9 +2811,10 @@ async fn read_local_image_file(
 
 #[tauri::command]
 async fn open_image_dialog(
+    app: tauri::AppHandle,
     prompt: Option<String>,
     initial_dir: Option<String>,
-) -> Result<Option<LocalAudioFilePayload>, String> {
+) -> Result<Option<LocalFileMeta>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let default_pictures = env::var("HOME")
             .ok()
@@ -2285,35 +2822,22 @@ async fn open_image_dialog(
         let start_dir = resolve_dialog_dir(initial_dir.as_deref(), default_pictures.as_deref());
         let title = prompt.unwrap_or_else(|| "Select Background Image".to_string());
 
-        let script = r#"
-            on run argv
-                set dlgPrompt to item 1 of argv
-                set defDir to POSIX file (item 2 of argv)
-                try
-                    set chosenFile to choose file with prompt dlgPrompt of type {"public.image", "png", "jpg", "jpeg", "webp", "heic", "bmp", "gif", "tiff"} default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(&title)
+            .set_directory(&start_dir)
+            .add_filter("Image Files", ALLOWED_IMAGE_EXTS)
+            .blocking_pick_file();
 
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(&title)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open image file dialog: {}", e))?;
-
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
+        let Some(fp) = picked else {
             return Ok(None);
+        };
+        let target_path = safe_path_from_dialog(fp)?;
+        if !target_path.is_file() || !has_allowed_extension(&target_path, ALLOWED_IMAGE_EXTS) {
+            return Err("Please select a supported image file.".to_string());
         }
-
-        let target_path = PathBuf::from(&chosen);
-        let payload = read_image_payload_from_path(&target_path)?;
-        Ok(Some(payload))
+        Ok(Some(meta_from_image_path(&target_path)))
     })
     .await
     .map_err(|e| format!("Open image dialog task panicked: {}", e))?
@@ -2323,49 +2847,23 @@ async fn open_image_dialog(
 async fn read_local_audio_file(
     file_path: Option<String>,
     file_name: Option<String>,
-) -> Result<LocalAudioFilePayload, String> {
+    project_dir: Option<String>,
+) -> Result<LocalFileMeta, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut resolved: Option<PathBuf> = None;
-
-        if let Some(ref fp) = file_path {
-            let p = PathBuf::from(fp.trim());
-            if p.is_file() {
-                resolved = Some(p);
-            }
-        }
-
-        if resolved.is_none() {
-            if let Some(ref fnm) = file_name {
-                resolved = find_audio_path_on_disk(fnm, None);
-            } else if let Some(ref fp) = file_path {
-                if let Some(base) = Path::new(fp).file_name().and_then(|s| s.to_str()) {
-                    resolved = find_audio_path_on_disk(base, None);
-                }
-            }
-        }
-
-        let Some(target_path) = resolved else {
+        let target_path = resolve_asset_path(
+            file_path.as_deref(),
+            file_name.as_deref(),
+            project_dir.as_deref(),
+            ALLOWED_AUDIO_EXTS,
+        )
+        .ok_or_else(|| {
             let label = file_path
                 .or(file_name)
                 .unwrap_or_else(|| "audio file".to_string());
-            return Err(format!("Audio file not found at: {}", label));
-        };
+            format!("Audio file not found at: {}", label)
+        })?;
 
-        let bytes = fs::read(&target_path)
-            .map_err(|e| format!("Could not read audio file '{}': {}", target_path.display(), e))?;
-        let name = target_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("vocal.wav")
-            .to_string();
-        let mime_type = infer_audio_mime(&target_path);
-
-        Ok(LocalAudioFilePayload {
-            file_path: target_path.to_string_lossy().to_string(),
-            file_name: name,
-            base64_data: encode_base64(&bytes),
-            mime_type,
-        })
+        Ok(meta_from_audio_path(&target_path))
     })
     .await
     .map_err(|e| format!("Read audio task panicked: {}", e))?
@@ -2374,7 +2872,7 @@ async fn read_local_audio_file(
 #[tauri::command]
 async fn find_sibling_backing_vocal(
     instrumental_path: String,
-) -> Result<Option<LocalAudioFilePayload>, String> {
+) -> Result<Option<LocalFileMeta>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let inst = PathBuf::from(instrumental_path.trim());
         let Some(parent) = inst.parent() else {
@@ -2392,7 +2890,6 @@ async fn find_sibling_backing_vocal(
             .unwrap_or("")
             .to_lowercase();
 
-        // Strip common instrumental suffixes (case-insensitive) to derive the base track name
         let inst_stem_lower = inst_stem.to_lowercase();
         let inst_suffixes = [
             "_instrumental",
@@ -2404,7 +2901,6 @@ async fn find_sibling_backing_vocal(
         let mut base_name: Option<String> = None;
         for suffix in inst_suffixes {
             if inst_stem_lower.ends_with(suffix) && inst_stem.len() > suffix.len() {
-                // Safe char-boundary slicing: suffix is pure ASCII
                 let cut = inst_stem.len() - suffix.len();
                 if inst_stem.is_char_boundary(cut) {
                     base_name = Some(inst_stem[..cut].to_string());
@@ -2472,26 +2968,7 @@ async fn find_sibling_backing_vocal(
             return Ok(None);
         };
 
-        let bytes = fs::read(&target_path).map_err(|e| {
-            format!(
-                "Could not read backing vocal file '{}': {}",
-                target_path.display(),
-                e
-            )
-        })?;
-        let name = target_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("backing.flac")
-            .to_string();
-        let mime_type = infer_audio_mime(&target_path);
-
-        Ok(Some(LocalAudioFilePayload {
-            file_path: target_path.to_string_lossy().to_string(),
-            file_name: name,
-            base64_data: encode_base64(&bytes),
-            mime_type,
-        }))
+        Ok(Some(meta_from_audio_path(&target_path)))
     })
     .await
     .map_err(|e| format!("Find sibling backing vocal task panicked: {}", e))?
@@ -2522,60 +2999,30 @@ fn resolve_dialog_dir(primary: Option<&str>, fallback: Option<&str>) -> PathBuf 
 
 #[tauri::command]
 async fn open_audio_dialog(
+    app: tauri::AppHandle,
     prompt: Option<String>,
     initial_dir: Option<String>,
-) -> Result<Option<LocalAudioFilePayload>, String> {
+) -> Result<Option<LocalFileMeta>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let start_dir = resolve_dialog_dir(initial_dir.as_deref(), None);
         let title = prompt.unwrap_or_else(|| "Select Audio File".to_string());
 
-        let script = r#"
-            on run argv
-                set dlgPrompt to item 1 of argv
-                set defDir to POSIX file (item 2 of argv)
-                try
-                    set chosenFile to choose file with prompt dlgPrompt of type {"public.audio", "public.movie", "wav", "mp3", "m4a", "flac", "aac", "ogg", "opus", "mp4"} default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(&title)
+            .set_directory(&start_dir)
+            .add_filter("Audio & Video Files", ALLOWED_AUDIO_EXTS)
+            .blocking_pick_file();
 
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(&title)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open audio file dialog: {}", e))?;
-
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
+        let Some(fp) = picked else {
             return Ok(None);
+        };
+        let target_path = safe_path_from_dialog(fp)?;
+        if !target_path.is_file() || !has_allowed_extension(&target_path, ALLOWED_AUDIO_EXTS) {
+            return Err("Please select a supported audio file.".to_string());
         }
-
-        let target_path = PathBuf::from(&chosen);
-        let bytes = fs::read(&target_path).map_err(|e| {
-            format!(
-                "Could not read audio file '{}': {}",
-                target_path.display(),
-                e
-            )
-        })?;
-        let name = target_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("audio.wav")
-            .to_string();
-        let mime_type = infer_audio_mime(&target_path);
-
-        Ok(Some(LocalAudioFilePayload {
-            file_path: chosen,
-            file_name: name,
-            base64_data: encode_base64(&bytes),
-            mime_type,
-        }))
+        Ok(Some(meta_from_audio_path(&target_path)))
     })
     .await
     .map_err(|e| format!("Open audio dialog task panicked: {}", e))?
@@ -2583,38 +3030,37 @@ async fn open_audio_dialog(
 
 #[tauri::command]
 async fn open_project_dialog(
+    app: tauri::AppHandle,
     initial_dir: Option<String>,
 ) -> Result<Option<OpenedProjectFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let start_dir = resolve_dialog_dir(initial_dir.as_deref(), None);
-        let script = r#"
-            on run argv
-                set defDir to POSIX file (item 1 of argv)
-                try
-                    set chosenFile to choose file with prompt "Open KaraoCraft Project (.json)" of type {"json", "public.json"} default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open file dialog: {}", e))?;
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Open KaraoCraft Project (.json)")
+            .set_directory(&start_dir)
+            .add_filter("KaraoCraft Project (.json)", ALLOWED_PROJECT_EXTS)
+            .blocking_pick_file();
 
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
+        let Some(fp) = picked else {
             return Ok(None);
+        };
+        let target_path = safe_path_from_dialog(fp)?;
+        if !has_allowed_extension(&target_path, ALLOWED_PROJECT_EXTS) {
+            return Err("Only .json KaraoCraft project files can be opened.".to_string());
         }
 
-        let content = fs::read_to_string(&chosen)
-            .map_err(|e| format!("Could not read project file '{}': {}", chosen, e))?;
+        let content = fs::read_to_string(&target_path).map_err(|e| {
+            format!(
+                "Could not read project file '{}': {}",
+                target_path.display(),
+                e
+            )
+        })?;
 
         Ok(Some(OpenedProjectFile {
-            file_path: chosen,
+            file_path: target_path.to_string_lossy().to_string(),
             content,
         }))
     })
@@ -2624,6 +3070,7 @@ async fn open_project_dialog(
 
 #[tauri::command]
 async fn save_project_dialog(
+    app: tauri::AppHandle,
     default_name: String,
     current_path: Option<String>,
     initial_dir: Option<String>,
@@ -2631,55 +3078,313 @@ async fn save_project_dialog(
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let start_dir = resolve_dialog_dir(current_path.as_deref(), initial_dir.as_deref());
+        let base_stem = sanitize_folder_base_name(&default_name);
+        let suggested = format!("{}.karaocraft.json", base_stem);
 
-        let script = r#"
-            on run argv
-                set defName to item 1 of argv
-                set defDir to POSIX file (item 2 of argv)
-                try
-                    set chosenFile to choose file name with prompt "Save KaraoCraft Project (.karaocraft.json)" default name defName default location defDir
-                    return POSIX path of chosenFile
-                on error number -128
-                    return ""
-                end try
-            end run
-        "#;
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Save KaraoCraft Project (.karaocraft.json)")
+            .set_directory(&start_dir)
+            .set_file_name(&suggested)
+            .add_filter("KaraoCraft Project (.json)", ALLOWED_PROJECT_EXTS)
+            .blocking_save_file();
 
-        let out = Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(&default_name)
-            .arg(start_dir.to_string_lossy().to_string())
-            .output()
-            .map_err(|e| format!("Failed to open save dialog: {}", e))?;
-
-        let mut chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
+        let Some(fp) = picked else {
             return Ok(None);
+        };
+        let mut target_path = safe_path_from_dialog(fp)?;
+        if !has_allowed_extension(&target_path, ALLOWED_PROJECT_EXTS) {
+            let file_name = target_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("KaraoCraft_Project");
+            let safe_stem = sanitize_folder_base_name(file_name);
+            target_path.set_file_name(format!("{}.karaocraft.json", safe_stem));
         }
 
-        if !chosen.to_lowercase().ends_with(".json") {
-            chosen.push_str(".karaocraft.json");
-        }
+        fs::write(&target_path, content.as_bytes()).map_err(|e| {
+            format!(
+                "Failed to save project file '{}': {}",
+                target_path.display(),
+                e
+            )
+        })?;
 
-        fs::write(&chosen, content.as_bytes())
-            .map_err(|e| format!("Failed to save project file '{}': {}", chosen, e))?;
-
-        Ok(Some(chosen))
+        Ok(Some(target_path.to_string_lossy().to_string()))
     })
     .await
     .map_err(|e| format!("Save project dialog task panicked: {}", e))?
 }
 
-#[tauri::command]
-fn write_project_file(file_path: String, content: String) -> Result<String, String> {
-    let trimmed = file_path.trim();
-    if trimmed.is_empty() {
-        return Err("Project file path is empty.".to_string());
+fn update_json_asset_paths(
+    project_json: &mut serde_json::Value,
+    role: &str,
+    track_index: Option<usize>,
+    file_name: &str,
+    rel_path: &str,
+) {
+    let Some(obj) = project_json.as_object_mut() else {
+        return;
+    };
+    match role {
+        "vocal_main" => {
+            obj.insert(
+                "vocalFilePath".to_string(),
+                serde_json::Value::String(rel_path.to_string()),
+            );
+            obj.insert(
+                "vocalFileName".to_string(),
+                serde_json::Value::String(file_name.to_string()),
+            );
+            if let Some(tracks) = obj.get_mut("tracks").and_then(|v| v.as_array_mut()) {
+                let target_idx = track_index.unwrap_or_else(|| {
+                    tracks
+                        .iter()
+                        .position(|t| t.get("isPrimary").and_then(|b| b.as_bool()) == Some(true))
+                        .unwrap_or(0)
+                });
+                if let Some(tr) = tracks.get_mut(target_idx).and_then(|v| v.as_object_mut()) {
+                    tr.insert(
+                        "vocalFilePath".to_string(),
+                        serde_json::Value::String(rel_path.to_string()),
+                    );
+                    tr.insert(
+                        "vocalFileName".to_string(),
+                        serde_json::Value::String(file_name.to_string()),
+                    );
+                }
+            }
+        }
+        r if r.starts_with("vocal_track") => {
+            if let Some(idx) = track_index {
+                if let Some(tracks) = obj.get_mut("tracks").and_then(|v| v.as_array_mut()) {
+                    if let Some(tr) = tracks.get_mut(idx).and_then(|v| v.as_object_mut()) {
+                        tr.insert(
+                            "vocalFilePath".to_string(),
+                            serde_json::Value::String(rel_path.to_string()),
+                        );
+                        tr.insert(
+                            "vocalFileName".to_string(),
+                            serde_json::Value::String(file_name.to_string()),
+                        );
+                    }
+                }
+            }
+        }
+        "instrumental" => {
+            obj.insert(
+                "instrumentalFilePath".to_string(),
+                serde_json::Value::String(rel_path.to_string()),
+            );
+            obj.insert(
+                "instrumentalFileName".to_string(),
+                serde_json::Value::String(file_name.to_string()),
+            );
+        }
+        "backing_vocals" => {
+            obj.insert(
+                "backingVocalFilePath".to_string(),
+                serde_json::Value::String(rel_path.to_string()),
+            );
+            obj.insert(
+                "backingVocalFileName".to_string(),
+                serde_json::Value::String(file_name.to_string()),
+            );
+        }
+        r if r.starts_with("melody_guide") => {
+            obj.insert(
+                "melodyGuideFilePath".to_string(),
+                serde_json::Value::String(rel_path.to_string()),
+            );
+            obj.insert(
+                "melodyGuideFileName".to_string(),
+                serde_json::Value::String(file_name.to_string()),
+            );
+        }
+        "background" => {
+            obj.insert(
+                "bgImageFilePath".to_string(),
+                serde_json::Value::String(rel_path.to_string()),
+            );
+            obj.insert(
+                "bgImageFileName".to_string(),
+                serde_json::Value::String(file_name.to_string()),
+            );
+        }
+        _ => {}
     }
-    fs::write(trimmed, content.as_bytes())
-        .map_err(|e| format!("Failed to save project file '{}': {}", trimmed, e))?;
-    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+async fn save_project_folder_dialog(
+    app: tauri::AppHandle,
+    mut request: SaveProjectFolderRequest,
+) -> Result<Option<SaveProjectFolderResponse>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let start_dir = resolve_dialog_dir(
+            request.current_path.as_deref(),
+            request.initial_dir.as_deref(),
+        );
+        let initial_base = sanitize_folder_base_name(&request.default_name);
+        let suggested_json = format!("{}.karaocraft.json", initial_base);
+
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Save KaraoCraft Project Folder")
+            .set_directory(&start_dir)
+            .set_file_name(&suggested_json)
+            .add_filter("KaraoCraft Project (.json)", ALLOWED_PROJECT_EXTS)
+            .blocking_save_file();
+
+        let Some(fp) = picked else {
+            return Ok(None);
+        };
+        let chosen_path = safe_path_from_dialog(fp)?;
+        let raw_stem = chosen_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&initial_base);
+        let base_name = sanitize_folder_base_name(raw_stem);
+        let chosen_parent = chosen_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or(start_dir);
+
+        let already_in_named_folder = chosen_parent
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case(&base_name))
+            .unwrap_or(false);
+
+        let target_dir = if already_in_named_folder {
+            chosen_parent
+        } else {
+            chosen_parent.join(&base_name)
+        };
+        fs::create_dir_all(&target_dir).map_err(|e| {
+            format!(
+                "Failed to create project folder '{}': {}",
+                target_dir.display(),
+                e
+            )
+        })?;
+
+        let json_path = target_dir.join(format!("{}.karaocraft.json", base_name));
+        let mut copied_assets = Vec::new();
+
+        for asset in &request.assets {
+            let safe_role: String = asset
+                .role
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if safe_role.is_empty() {
+                continue;
+            }
+            let fallback_ext = if safe_role == "background" {
+                "png"
+            } else {
+                "flac"
+            };
+            let safe_ext = sanitize_ext(&asset.ext, fallback_ext);
+            let dest_name = format!("{}.{}", safe_role, safe_ext);
+            let dest_path = target_dir.join(&dest_name);
+
+            let mut copied_ok = false;
+            if let Some(ref src_str) = asset.source_path {
+                let src_path = PathBuf::from(src_str.trim());
+                if src_path.is_file() {
+                    let same_file = match (fs::canonicalize(&src_path), fs::canonicalize(&dest_path)) {
+                        (Ok(a), Ok(b)) => a == b,
+                        _ => false,
+                    };
+                    if !same_file {
+                        fs::copy(&src_path, &dest_path).map_err(|e| {
+                            format!(
+                                "Failed to copy '{}' to '{}': {}",
+                                src_path.display(),
+                                dest_path.display(),
+                                e
+                            )
+                        })?;
+                    }
+                    copied_ok = true;
+                }
+            }
+
+            if !copied_ok {
+                if let Some(ref b64) = asset.fallback_base64 {
+                    if !b64.trim().is_empty() {
+                        let bytes = decode_base64(b64)?;
+                        fs::write(&dest_path, bytes).map_err(|e| {
+                            format!(
+                                "Failed to write asset '{}' to project folder: {}",
+                                dest_name, e
+                            )
+                        })?;
+                        copied_ok = true;
+                    }
+                }
+            }
+
+            if copied_ok {
+                let rel_path = format!("./{}", dest_name);
+                update_json_asset_paths(
+                    &mut request.project_json,
+                    &safe_role,
+                    asset.track_index,
+                    &dest_name,
+                    &rel_path,
+                );
+                copied_assets.push(CopiedAssetResult {
+                    role: safe_role,
+                    track_index: asset.track_index,
+                    file_name: dest_name,
+                    relative_path: rel_path,
+                    absolute_path: dest_path.to_string_lossy().to_string(),
+                });
+            }
+        }
+
+        let pretty_json = serde_json::to_string_pretty(&request.project_json)
+            .map_err(|e| format!("Failed to serialize project JSON: {}", e))?;
+        fs::write(&json_path, pretty_json.as_bytes()).map_err(|e| {
+            format!(
+                "Failed to save project file '{}': {}",
+                json_path.display(),
+                e
+            )
+        })?;
+
+        Ok(Some(SaveProjectFolderResponse {
+            project_file_path: json_path.to_string_lossy().to_string(),
+            folder_path: target_dir.to_string_lossy().to_string(),
+            copied_assets,
+        }))
+    })
+    .await
+    .map_err(|e| format!("Save project folder task panicked: {}", e))?
+}
+
+#[tauri::command]
+async fn write_project_file(file_path: String, content: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = file_path.trim();
+        if trimmed.is_empty() {
+            return Err("Project file path is empty.".to_string());
+        }
+        let target = PathBuf::from(trimmed);
+        if !has_allowed_extension(&target, ALLOWED_PROJECT_EXTS) {
+            return Err("Project file path must end with .json.".to_string());
+        }
+        fs::write(&target, content.as_bytes())
+            .map_err(|e| format!("Failed to save project file '{}': {}", trimmed, e))?;
+        Ok(trimmed.to_string())
+    })
+    .await
+    .map_err(|e| format!("Write project file task panicked: {}", e))?
 }
 
 #[tauri::command]
@@ -2737,9 +3442,26 @@ fn toggle_window_maximize(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+struct SetupGuard<'a>(&'a AtomicBool);
+impl Drop for SetupGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCapabilities, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if state
+            .setup_in_progress
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("Studio dependency setup is already in progress.".to_string());
+        }
+        let _setup_guard = SetupGuard(&state.setup_in_progress);
+
         let emit_progress = |step: &str, percent: u8, message: &str| {
             let _ = app.emit(
                 "setup-progress",
@@ -2757,17 +3479,12 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
         fs::create_dir_all(&bin_dir)
             .map_err(|e| format!("Failed to create runtime directory: {}", e))?;
 
-        let existing_path = env::var("PATH").unwrap_or_default();
-        let enriched_path = format!(
-            "{}:/opt/homebrew/bin:/usr/local/bin:{}",
-            bin_dir.display(),
-            existing_path
-        );
+        let enriched_path = build_enriched_path();
 
-        // Step 1: Ensure FFmpeg is available
+        // Step 1: Ensure FFmpeg is available (prefer native Homebrew on Apple Silicon)
         emit_progress("ffmpeg", 10, "Checking FFmpeg video engine...");
         if search_binary(&["ffmpeg"]).is_none() {
-            emit_progress("ffmpeg", 18, "Downloading FFmpeg for macOS...");
+            emit_progress("ffmpeg", 18, "Installing FFmpeg for macOS...");
             if let Some((_, brew_bin)) = search_binary(&["brew"]) {
                 let _ = Command::new(brew_bin)
                     .env("PATH", &enriched_path)
@@ -2788,20 +3505,29 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                     .arg(&zip_path)
                     .status();
                 if dl.map(|s| s.success()).unwrap_or(false) && zip_path.is_file() {
-                    let _ = Command::new("unzip")
+                    let unzip_ok = Command::new("unzip")
                         .args(["-o", "-q"])
                         .arg(&zip_path)
                         .arg("-d")
                         .arg(&bin_dir)
-                        .status();
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
                     let _ = fs::remove_file(&zip_path);
-                    let _ = Command::new("chmod").arg("+x").arg(&target_ffmpeg).status();
+                    if unzip_ok && target_ffmpeg.is_file() {
+                        let _ = Command::new("chmod").arg("+x").arg(&target_ffmpeg).status();
+                    }
                 }
+            }
+            if search_binary(&["ffmpeg"]).is_none() {
+                return Err(
+                    "Could not install FFmpeg automatically. Please run `brew install ffmpeg` and retry."
+                        .to_string(),
+                );
             }
         }
 
-        // Step 2: Ensure uv + Python 3.12 venv + torchaudio, uroman, pykakasi & audio-separator
-        // (Python 3.12 ensures SciPy >= 1.16 wheels compatible with macOS 27+ strict dyld validation)
+        // Step 2: Ensure uv + Python 3.12 venv + torchaudio, uroman, pykakasi, audio-separator & torchfcpe
         emit_progress("python", 30, "Checking AI alignment & stem separation runtimes...");
         let need_mms = find_mms_python().is_none();
         let need_sep = find_separator_python().is_none();
@@ -2810,23 +3536,41 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                 existing_uv
             } else {
                 emit_progress("python", 38, "Installing lightweight Python package manager (uv)...");
-                let install_cmd = format!(
-                    "curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR='{}' sh",
-                    bin_dir.display()
-                );
-                let _ = Command::new("sh").args(["-c", &install_cmd]).status();
+                let uv_tmp_dir = env::temp_dir().join(format!("karaocraft_uv_{}", unique_stamp()));
+                fs::create_dir_all(&uv_tmp_dir)
+                    .map_err(|e| format!("Failed to create temp directory for uv installer: {}", e))?;
+                let _uv_guard = TempDirGuard(uv_tmp_dir.clone());
+                let uv_script = uv_tmp_dir.join("install_uv.sh");
+                let dl_uv = Command::new("curl")
+                    .args(["-LsSf", "--fail", "https://astral.sh/uv/install.sh", "-o"])
+                    .arg(&uv_script)
+                    .status()
+                    .map_err(|e| format!("Failed to download uv installer: {}", e))?;
+                if !dl_uv.success() || !uv_script.is_file() {
+                    return Err("Failed to download uv package manager installer.".to_string());
+                }
+                let run_uv = Command::new("sh")
+                    .env("UV_INSTALL_DIR", &bin_dir)
+                    .arg(&uv_script)
+                    .status()
+                    .map_err(|e| format!("Failed to run uv installer: {}", e))?;
+                if !run_uv.success() {
+                    return Err("uv package manager installation failed.".to_string());
+                }
                 bin_dir.join("uv")
             };
 
             if !uv_bin.is_file() {
-                return Err("Could not install uv package manager. Please check your internet connection.".to_string());
+                return Err(
+                    "Could not install uv package manager. Please check your internet connection."
+                        .to_string(),
+                );
             }
 
             let venv_py = venv_dir.join("bin/python");
             let venv_needs_recreate = if !venv_py.is_file() {
                 true
             } else {
-                // Recreate legacy Python < 3.11 venvs so SciPy >= 1.16 can install cleanly on macOS 27+
                 !Command::new(&venv_py)
                     .args(["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"])
                     .status()
@@ -2848,73 +3592,87 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                 }
             }
 
+            let run_uv_pip = |py: &Path, pkgs: &[&str]| -> Result<(), String> {
+                let mut cmd = Command::new(&uv_bin);
+                cmd.env("PATH", &enriched_path)
+                    .args(["pip", "install", "--python"])
+                    .arg(py)
+                    .args(pkgs);
+                let out = spawn_tracked_output(&state, &mut cmd, "uv pip install")?;
+                if !out.status.success() {
+                    let tail = String::from_utf8_lossy(&out.stderr)
+                        .lines()
+                        .rev()
+                        .take(6)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    return Err(format!("Python package install failed:\n{}", tail));
+                }
+                Ok(())
+            };
+
             if need_mms && need_sep {
                 emit_progress(
                     "packages",
                     58,
                     "Installing PyTorch Audio, phonetic aligner & BS-Roformer stem separator...",
                 );
-                let unified = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args([
-                        "pip",
-                        "install",
-                        "--python",
-                        &venv_py.to_string_lossy(),
+                let unified = run_uv_pip(
+                    &venv_py,
+                    &[
                         "audio-separator[cpu]",
                         "scipy>=1.16",
                         "audioread",
                         "torchfcpe",
+                        "librosa",
+                        "soundfile",
                         "torchaudio",
                         "uroman",
                         "pykakasi",
                         "numpy",
-                    ])
-                    .status();
+                    ],
+                );
 
-                if !unified.map(|s| s.success()).unwrap_or(false) {
-                    // Fallback: install MMS_FA in main venv and audio-separator in dedicated separator-venv
-                    let mms_ok = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args([
-                            "pip",
-                            "install",
-                            "--python",
-                            &venv_py.to_string_lossy(),
+                if unified.is_err() {
+                    run_uv_pip(
+                        &venv_py,
+                        &[
                             "torchaudio",
                             "uroman",
                             "pykakasi",
+                            "torchfcpe",
+                            "librosa",
+                            "soundfile",
+                            "scipy>=1.16",
                             "numpy",
-                        ])
-                        .status()
-                        .map_err(|e| format!("Failed to install alignment packages: {}", e))?;
-                    if !mms_ok.success() {
-                        return Err("Failed to install torchaudio and phonetic alignment packages.".to_string());
-                    }
+                        ],
+                    )?;
 
                     let sep_venv_dir = runtime_dir.join("separator-venv");
                     let sep_py = sep_venv_dir.join("bin/python");
-                    let _ = Command::new(&uv_bin)
+                    let sep_venv_ok = Command::new(&uv_bin)
                         .env("PATH", &enriched_path)
                         .args(["venv", "--clear", "--python", "3.12"])
                         .arg(&sep_venv_dir)
-                        .status();
-                    let sep_ok = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args([
-                            "pip",
-                            "install",
-                            "--python",
-                            &sep_py.to_string_lossy(),
+                        .status()
+                        .map_err(|e| format!("Failed to create separator venv: {}", e))?;
+                    if !sep_venv_ok.success() {
+                        return Err("Failed to initialize separator Python environment.".to_string());
+                    }
+                    run_uv_pip(
+                        &sep_py,
+                        &[
                             "audio-separator[cpu]",
                             "scipy>=1.16",
                             "audioread",
-                        ])
-                        .status()
-                        .map_err(|e| format!("Failed to install AI stem separator: {}", e))?;
-                    if !sep_ok.success() {
-                        return Err("Failed to install audio-separator package.".to_string());
-                    }
+                            "soundfile",
+                            "torchfcpe",
+                            "librosa",
+                        ],
+                    )?;
                 }
             } else if need_mms {
                 emit_progress(
@@ -2922,66 +3680,59 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                     60,
                     "Installing PyTorch Audio & universal phonetic libraries (torchaudio, uroman, pykakasi)...",
                 );
-                let pip_status = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args([
-                        "pip",
-                        "install",
-                        "--python",
-                        &venv_py.to_string_lossy(),
+                run_uv_pip(
+                    &venv_py,
+                    &[
                         "torchaudio",
                         "uroman",
                         "pykakasi",
+                        "torchfcpe",
+                        "librosa",
+                        "soundfile",
+                        "scipy>=1.16",
                         "numpy",
-                    ])
-                    .status()
-                    .map_err(|e| format!("Failed to install AI packages: {}", e))?;
-
-                if !pip_status.success() {
-                    return Err("Failed to install torchaudio and phonetic alignment packages.".to_string());
-                }
+                    ],
+                )?;
             } else if need_sep {
                 emit_progress(
                     "packages",
                     65,
                     "Installing AI Stem Separator (audio-separator for BS-Roformer)...",
                 );
-                let sep_ok = Command::new(&uv_bin)
-                    .env("PATH", &enriched_path)
-                    .args([
-                        "pip",
-                        "install",
-                        "--python",
-                        &venv_py.to_string_lossy(),
+                let main_sep = run_uv_pip(
+                    &venv_py,
+                    &[
                         "audio-separator[cpu]",
                         "scipy>=1.16",
                         "audioread",
-                    ])
-                    .status();
-                if !sep_ok.map(|s| s.success()).unwrap_or(false) {
+                        "soundfile",
+                        "torchfcpe",
+                        "librosa",
+                    ],
+                );
+                if main_sep.is_err() {
                     let sep_venv_dir = runtime_dir.join("separator-venv");
                     let sep_py = sep_venv_dir.join("bin/python");
-                    let _ = Command::new(&uv_bin)
+                    let sep_venv_ok = Command::new(&uv_bin)
                         .env("PATH", &enriched_path)
                         .args(["venv", "--clear", "--python", "3.12"])
                         .arg(&sep_venv_dir)
-                        .status();
-                    let fallback_ok = Command::new(&uv_bin)
-                        .env("PATH", &enriched_path)
-                        .args([
-                            "pip",
-                            "install",
-                            "--python",
-                            &sep_py.to_string_lossy(),
+                        .status()
+                        .map_err(|e| format!("Failed to create separator venv: {}", e))?;
+                    if !sep_venv_ok.success() {
+                        return Err("Failed to initialize separator Python environment.".to_string());
+                    }
+                    run_uv_pip(
+                        &sep_py,
+                        &[
                             "audio-separator[cpu]",
                             "scipy>=1.16",
                             "audioread",
-                        ])
-                        .status()
-                        .map_err(|e| format!("Failed to install AI stem separator: {}", e))?;
-                    if !fallback_ok.success() {
-                        return Err("Failed to install audio-separator package.".to_string());
-                    }
+                            "soundfile",
+                            "torchfcpe",
+                            "librosa",
+                        ],
+                    )?;
                 }
             }
         }
@@ -2993,17 +3744,21 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                 85,
                 "Downloading & verifying Meta MMS_FA phonetic alignment model (one-time setup)...",
             );
-            let _ = Command::new(&py_bin)
-                .env("PATH", &enriched_path)
-                .args([
-                    "-c",
-                    "from torchaudio.pipelines import MMS_FA; MMS_FA.get_model(with_star=True)",
-                ])
-                .status();
+            let mut model_cmd = Command::new(&py_bin);
+            model_cmd.env("PATH", &enriched_path).args([
+                "-c",
+                "from torchaudio.pipelines import MMS_FA; MMS_FA.get_model(with_star=True)",
+            ]);
+            let model_out = spawn_tracked_output(&state, &mut model_cmd, "MMS_FA model download")?;
+            if !model_out.status.success() {
+                return Err("Failed to download and verify Meta MMS_FA model checkpoint.".to_string());
+            }
         }
 
+        invalidate_runtime_cache(&app);
+        let fresh_caps = get_or_refresh_runtime(&app, true).caps;
         emit_progress("done", 100, "KaraoCraft studio setup complete!");
-        Ok(check_system_capabilities())
+        Ok(fresh_caps)
     })
     .await
     .map_err(|e| format!("Installer task panicked: {}", e))?
@@ -3011,8 +3766,14 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .manage(AppState::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|_app| {
+            std::thread::spawn(cleanup_stale_temp_dirs);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             check_system_capabilities,
             align_lyrics_mms,
@@ -3021,6 +3782,7 @@ pub fn run() {
             render_karaoke_mp4,
             reveal_in_finder,
             resolve_local_audio_path,
+            read_local_binary_file,
             read_local_audio_file,
             find_sibling_backing_vocal,
             read_local_image_file,
@@ -3028,11 +3790,112 @@ pub fn run() {
             open_image_dialog,
             open_project_dialog,
             save_project_dialog,
+            save_project_folder_dialog,
             write_project_file,
             start_window_drag,
             toggle_window_maximize,
             install_runtime_dependencies
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            terminate_active_children(app_handle);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_folder_base_name_strips_extensions_and_caps_length() {
+        assert_eq!(
+            sanitize_folder_base_name("Artist - Song.karaocraft.json"),
+            "Artist - Song"
+        );
+        assert_eq!(sanitize_folder_base_name("my_song.JSON"), "my_song");
+        assert_eq!(sanitize_folder_base_name("  /\\:*?\"<>|  "), "KaraoCraft_Project");
+
+        let long_ascii = "A".repeat(120);
+        let capped_ascii = sanitize_folder_base_name(&long_ascii);
+        assert_eq!(capped_ascii.chars().count(), 64);
+
+        // 50 3-byte CJK chars = 150 bytes -> capped <= 120 bytes on clean char boundary
+        let long_cjk = "あ".repeat(50);
+        let capped_cjk = sanitize_folder_base_name(&long_cjk);
+        assert!(capped_cjk.len() <= 120);
+        assert!(capped_cjk.chars().count() <= 40);
+    }
+
+    #[test]
+    fn allowed_extension_checks_reject_disallowed_and_traversal() {
+        assert!(has_allowed_extension(
+            Path::new("/tmp/project.karaocraft.json"),
+            ALLOWED_PROJECT_EXTS
+        ));
+        assert!(!has_allowed_extension(
+            Path::new("/tmp/project.txt"),
+            ALLOWED_PROJECT_EXTS
+        ));
+        assert!(has_allowed_extension(
+            Path::new("/tmp/song.FLAC"),
+            ALLOWED_AUDIO_EXTS
+        ));
+        assert!(!has_allowed_extension(
+            Path::new("/tmp/script.sh"),
+            ALLOWED_AUDIO_EXTS
+        ));
+        assert!(find_audio_path_on_disk("../secret.wav", None).is_none());
+        assert!(find_audio_path_on_disk("sub/vocal.wav", None).is_none());
+    }
+
+    #[test]
+    fn temp_dir_guard_removes_directory_on_drop() {
+        let dir = env::temp_dir().join(format!("karaocraft_guard_test_{}", unique_stamp()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sample.txt"), b"ok").unwrap();
+        assert!(dir.is_dir());
+        {
+            let _guard = TempDirGuard(dir.clone());
+        }
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn stem_separator_pick_vocal_and_other_handles_pass2_vocals_prefix() {
+        if let Ok(py) = Command::new("python3").arg("--version").output() {
+            if !py.status.success() {
+                return;
+            }
+        } else {
+            return;
+        }
+        // Extract only the pick_vocal_and_other function up to `def build_separator`
+        let end_idx = STEM_SEPARATOR_SCRIPT
+            .find("def build_separator")
+            .expect("build_separator marker");
+        let snippet = format!(
+            "import os, re, json\n{}\n\
+            # Simulate Pass 2: input was 'Song_(Vocals)_model.flac', so BOTH outputs contain '(Vocals)' in prefix!\n\
+            paths = [\n\
+              '/tmp/Song_(Vocals)_model_(Instrumental)_bs_roformer_karaoke_anvuew.flac',\n\
+              '/tmp/Song_(Vocals)_model_(Vocals)_bs_roformer_karaoke_anvuew.flac',\n\
+            ]\n\
+            v, o = pick_vocal_and_other(paths)\n\
+            print(json.dumps({{'v': os.path.basename(v), 'o': os.path.basename(o)}}))\n",
+            &STEM_SEPARATOR_SCRIPT[STEM_SEPARATOR_SCRIPT.find("def pick_vocal_and_other").unwrap()..end_idx]
+        );
+        let out = Command::new("python3")
+            .args(["-c", &snippet])
+            .output()
+            .expect("run python3 test");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("parse python output");
+        assert!(parsed["v"].as_str().unwrap().contains("_(Vocals)_bs_roformer"));
+        assert!(parsed["o"].as_str().unwrap().contains("_(Instrumental)_bs_roformer"));
+    }
 }

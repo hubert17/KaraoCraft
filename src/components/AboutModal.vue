@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 
 const showAboutModal = showAboutModalRef;
+const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.6.0';
 const REPO_URL = 'https://github.com/hubert17/KaraoCraft';
 
 function openExternal(url: string) {
@@ -33,7 +34,7 @@ function openExternal(url: string) {
                 KaraoCraft
               </DialogTitle>
               <span class="text-xs font-bold uppercase tracking-wider bg-purple-100 text-brand-purple px-2.5 py-0.5 rounded-full">
-                v0.6.0
+                v{{ appVersion }}
               </span>
             </div>
             <DialogDescription class="text-sm text-slate-500 mt-1">

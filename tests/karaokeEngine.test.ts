@@ -13,6 +13,7 @@ import {
   alignLyricsWithWaveform,
   alignLyricsWithForcedWords,
   alignPairedTrackToPrimary,
+  estimateWordWeight,
   resyncWordsWithinLines,
   parseRawLyrics,
   tokenizeLineWithSpacing,
@@ -23,6 +24,7 @@ import {
   buildMultiTrackPresentationTimeline,
   computeBackgroundImageOpacity,
   computeBroadcastBugState,
+  computeFadeOpacity,
   computeOutroWatermarkOpacity,
   computeScheduledLineTopPercent,
   generateAssSubtitle,
@@ -31,8 +33,22 @@ import {
   OUTRO_WATERMARK_TEXT,
   parseAndValidateProjectJson,
 } from '../src/services/subtitleExporter.ts';
+import { KaraokeAudioEngine } from '../src/services/audioEngine.ts';
 
 const LF = String.fromCharCode(10);
+
+function resolveFfmpegBinary(): string | null {
+  try {
+    const resolved = execFileSync('which', ['ffmpeg'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (resolved && fs.existsSync(resolved)) return resolved;
+  } catch {
+    // Ignore PATH lookup failure
+  }
+  for (const candidate of ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
 
 describe('KaraoCraft Alignment & Subtitle Engine', () => {
   it('parses stanzas and preserves blank-line frame breaks', () => {
@@ -509,7 +525,7 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.ok(assLong.includes('Intro'));
     assert.ok(assLong.includes('Outro'));
 
-    const ffmpegBin = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : null;
+    const ffmpegBin = resolveFfmpegBinary();
     if (ffmpegBin) {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'karaocraft-bug-test-'));
       try {
@@ -630,7 +646,7 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     assert.ok(lrc.includes('<00:'));
 
     // End-to-end FFmpeg + libass verification if local ffmpeg is installed
-    const ffmpegBin = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : null;
+    const ffmpegBin = resolveFfmpegBinary();
     if (ffmpegBin) {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'karaocraft-test-'));
       try {
@@ -1035,5 +1051,427 @@ describe('KaraoCraft Alignment & Subtitle Engine', () => {
     });
     const parsedV3 = parseAndValidateProjectJson(v3Json);
     assert.equal(parsedV3.tracks?.length, 3);
+  });
+
+  const BASE_OPTIONS = {
+    aspectRatio: '16:9' as const,
+    bgColor: '#000000',
+    textSize: 32,
+    activeColor: '#3dbeff',
+    unsungColor: '#ffffff',
+    outlineColor: '#004bfa',
+    bold: true,
+    outline: true,
+    hCenter: true,
+    vCenter: true,
+    linesPerFrame: 2,
+    boxLeft: 0.07,
+    boxTop: 0.21,
+    boxWidth: 0.86,
+    boxHeight: 0.58,
+  };
+
+  function parseAssTimeToCs(ts: string): number {
+    const [h, m, s] = ts.split(':');
+    return Math.round((Number(h) * 3600 + Number(m) * 60 + Number(s)) * 100);
+  }
+
+  it('prevents cumulative \\kf drift across sub-10ms gaps in ASS export', () => {
+    const lineStart = 1.0;
+    const words = Array.from({ length: 12 }, (_, idx) => ({
+      id: `w-${idx}`,
+      text: `la${idx}`,
+      // Fractional millisecond timestamps with tiny 3ms gaps that used to accumulate drift
+      startSec: lineStart + idx * 0.254 + (idx > 0 ? 0.003 : 0),
+      endSec: lineStart + (idx + 1) * 0.254,
+    }));
+    const ass = generateAssSubtitle({
+      title: 'Drift Test',
+      artist: 'Test Artist',
+      options: BASE_OPTIONS,
+      durationSec: 20.0,
+      lines: [
+        {
+          id: 'l-0',
+          frameIndex: 0,
+          text: words.map((w) => w.text).join(' '),
+          startSec: words[0].startSec,
+          endSec: words[words.length - 1].endSec,
+          words,
+        },
+      ],
+    });
+
+    const dialogueLine = ass.split('\n').find((l) => l.startsWith('Dialogue:') && l.includes('\\kf'));
+    assert.ok(dialogueLine, 'Expected a Dialogue line with \\kf tags');
+    const parts = dialogueLine.split(',');
+    const dialogueStartCs = parseAssTimeToCs(parts[1]);
+    const kfMatches = [...dialogueLine.matchAll(/\\k[fo]?(\d+)/g)];
+    assert.ok(kfMatches.length >= words.length);
+    const totalEmittedCs = kfMatches.reduce((sum, m) => sum + Number(m[1]), 0);
+    const wordEndCs = Math.round(words[words.length - 1].endSec * 100);
+    assert.equal(
+      totalEmittedCs,
+      wordEndCs - dialogueStartCs,
+      `Total emitted \\kf centiseconds (${totalEmittedCs}) must match line end minus dialogue start (${wordEndCs - dialogueStartCs})`
+    );
+  });
+
+  it('applies static \\1c BGR conversion, Intro glow \\3c, escapes ASS text, and clamps short fades', () => {
+    assert.equal(hexToAssColor('#ff3366'), '&H006633FF');
+    assert.equal(hexToAssColor('#abc'), '&H00CCBBAA');
+    assert.equal(hexToAssColor('#12ab34', ''), '&H34AB12');
+    assert.equal(computeFadeOpacity(0.5, 0.2, 0.8, 0.25, 0.25), 1.0);
+    assert.ok(Math.abs(computeFadeOpacity(0.5, 0.2, 0.8, 0.5, 0.5) - 0.6) < 1e-6);
+    assert.ok(computeFadeOpacity(0.5, 0.0, 1.0, 0.85, 0.85) <= 1.0);
+    // Midpoint of symmetric overlapping fade (in=0.85, out=0.85 over 1.0s) uses min(0.5/0.85, 0.5/0.85) < 1
+    assert.ok(computeFadeOpacity(0.5, 0.0, 1.0, 0.85, 0.85) < 0.65);
+
+    const staticLines = [
+      {
+        id: 'l-0',
+        frameIndex: 0,
+        text: 'Path C:\\foo\nbar',
+        startSec: 15.0,
+        endSec: 18.0,
+        words: [
+          { id: 'w-0', text: 'Path', startSec: 15.0, endSec: 16.0 },
+          { id: 'w-1', text: 'C:\\foo\nbar', startSec: 16.0, endSec: 18.0 },
+        ],
+      },
+    ];
+    const sweepLines = [
+      {
+        id: 'l-1',
+        frameIndex: 0,
+        text: 'Harmonies',
+        startSec: 19.0,
+        endSec: 21.0,
+        words: [{ id: 'w-2', text: 'Harmonies', startSec: 19.0, endSec: 21.0 }],
+      },
+    ];
+
+    const ass = generateAssSubtitle({
+      title: 'Edge & Glow \\ {test}\nNext',
+      artist: 'Someone',
+      options: {
+        ...BASE_OPTIONS,
+        activeColor: '#ff00aa',
+        unsungColor: '#12ab34',
+        outlineColor: '#000000',
+      },
+      durationSec: 40.0,
+      lines: staticLines,
+      tracks: [
+        {
+          id: 't-static',
+          name: 'Main Static',
+          isPrimary: true,
+          timingMode: 'duet',
+          style: { activeColor: '#ff00aa', fontScale: 1.0, highlightMode: 'static' },
+          lines: staticLines,
+        },
+        {
+          id: 't-sweep',
+          name: 'Backing Sweep',
+          timingMode: 'duet',
+          style: { activeColor: '#3dbeff', fontScale: 0.9, highlightMode: 'sweep' },
+          lines: sweepLines,
+        },
+      ],
+    });
+
+    const bs = String.fromCharCode(92);
+    assert.ok(ass.includes(`${bs}1c&H34AB12&`), 'Static fillStyle must convert #12ab34 -> &H34AB12&');
+    const staticDialogue = ass.split('\n').find((l) => l.includes('Path C:'));
+    assert.ok(staticDialogue, 'Expected static dialogue line in ASS output');
+    assert.ok(!staticDialogue.includes(`${bs}kf`), 'Static dialogue line must not emit \\kf sweep tags');
+    assert.ok(ass.includes(`${bs}3c&HAA00FF&`), 'Intro title glow must convert #ff00aa -> &HAA00FF&');
+    assert.ok(!staticDialogue.includes('bar\n'), 'Newlines inside Dialogue text must be escaped');
+    assert.ok(!staticDialogue.includes('{test}'), 'Unescaped braces inside Dialogue text must be neutralized');
+  });
+
+  it('keeps Banner ASS style intact when primaryTrackIndex > 0', () => {
+    const makeLines = (prefix: string) => [
+      {
+        id: `${prefix}-0`,
+        frameIndex: 0,
+        text: `${prefix} line`,
+        startSec: 25.0,
+        endSec: 28.0,
+        words: [{ id: `${prefix}-w0`, text: prefix, startSec: 25.0, endSec: 28.0 }],
+      },
+    ];
+    const primaryLines = makeLines('MainTrack');
+    const ass = generateAssSubtitle({
+      title: 'Reordered Main',
+      artist: 'Duet Duo',
+      options: BASE_OPTIONS,
+      durationSec: 60.0,
+      lines: primaryLines,
+      tracks: [
+        {
+          id: 't-sec',
+          name: 'Secondary',
+          isPrimary: false,
+          timingMode: 'duet',
+          style: { activeColor: '#ff70e2', fontScale: 0.9, highlightMode: 'sweep' },
+          lines: makeLines('Secondary'),
+        },
+        {
+          id: 't-main',
+          name: 'Main',
+          isPrimary: true,
+          timingMode: 'independent',
+          style: { activeColor: '#3dbeff', fontScale: 1.0, highlightMode: 'sweep' },
+          lines: primaryLines,
+        },
+      ],
+    });
+
+    assert.ok(ass.includes('Style: Banner,'), 'Separate Banner style must always exist');
+    const introBannerDialogue = ass
+      .split('\n')
+      .find((l) => l.startsWith('Dialogue:') && l.includes('Intro') && l.includes(',Banner,'));
+    assert.ok(
+      introBannerDialogue,
+      'Expected Intro banner Dialogue line using Banner style regardless of primary track index'
+    );
+  });
+
+  it('deduplicates adjacent blank lines and emits closing <end> timestamps in multi-track LRC', () => {
+    const lrc = generateEnhancedLrc({
+      title: 'LRC Multi',
+      artist: 'Artist',
+      lines: [],
+      tracks: [
+        {
+          id: 't0',
+          name: 'Singer A',
+          timingMode: 'duet',
+          rawLyrics: 'Hello',
+          style: {
+            activeColor: '#3dbeff',
+            inactiveColor: '#ffffff',
+            fontName: 'Helvetica Neue',
+            outlineWidth: 4,
+            fillStyle: 'wipe',
+          },
+          lines: [
+            {
+              id: 'a0',
+              frameIndex: 0,
+              text: 'Hello',
+              startSec: 1.0,
+              endSec: 2.0,
+              words: [{ id: 'aw0', text: 'Hello', startSec: 1.0, endSec: 2.0 }],
+            },
+            {
+              id: 'a1',
+              frameIndex: 1,
+              text: 'World',
+              startSec: 2.5,
+              endSec: 4.0,
+              words: [{ id: 'aw1', text: 'World', startSec: 2.5, endSec: 4.0 }],
+            },
+          ],
+        },
+        {
+          id: 't1',
+          name: 'Singer B',
+          timingMode: 'duet',
+          rawLyrics: 'Echo',
+          style: {
+            activeColor: '#ff70e2',
+            inactiveColor: '#ffffff',
+            fontName: 'Helvetica Neue',
+            outlineWidth: 4,
+            fillStyle: 'wipe',
+          },
+          lines: [
+            {
+              id: 'b0',
+              frameIndex: 2,
+              text: 'Echo',
+              startSec: 6.0,
+              endSec: 7.5,
+              words: [{ id: 'bw0', text: 'Echo', startSec: 6.0, endSec: 7.5 }],
+            },
+          ],
+        },
+      ],
+    });
+
+    const lines = lrc.split('\n');
+    for (let i = 1; i < lines.length; i++) {
+      assert.ok(!(lines[i] === '' && lines[i - 1] === ''), 'LRC must not contain consecutive blank lines');
+    }
+    assert.ok(lrc.includes('<00:02.00>'), 'Expected closing timestamp <00:02.00> for Hello');
+    assert.ok(lrc.includes('<00:07.50>'), 'Expected closing timestamp <00:07.50> for Echo');
+  });
+
+  it('weights Japanese prolonged marks/small kana and preserves opening CJK brackets & U+3000 spacing', () => {
+    assert.ok(estimateWordWeight('ー') < estimateWordWeight('あ'), 'ー must weigh less than a full kana');
+    const spaced = tokenizeLineWithSpacing('「愛」\u3000コーヒー\u3000ちょっと');
+    const texts = spaced.map((t) => t.text);
+    assert.ok(texts.includes('「愛」'), `Expected 「愛」 kept together, got ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes('コー'), `Expected コー grouped together, got ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes('ちょっ'), `Expected ちょっ grouped together, got ${JSON.stringify(texts)}`);
+    const lastToken = spaced[spaced.length - 1];
+    assert.equal(lastToken.spaceAfter, false);
+    assert.equal(spaced[0].spaceAfter, true, 'Ideographic space U+3000 must count as trailing space');
+  });
+
+  it('uses DP alignment to recover from skipped/extra forced words and clamps short waveforms cleanly', () => {
+    const raw = 'First line words\nSecond line words';
+    // Simulate aligner skipping "line" in the first line and inserting an extra "um" noise token
+    const aligned = alignLyricsWithForcedWords(raw, [
+      { text: 'First', start: 1.0, end: 1.4 },
+      { text: 'um', start: 1.4, end: 1.5 },
+      { text: 'words', start: 1.6, end: 2.0 },
+      { text: 'Second', start: 3.0, end: 3.5 },
+      { text: 'line', start: 3.5, end: 4.0 },
+      { text: 'words', start: 4.0, end: 4.5 },
+    ]);
+
+    assert.equal(aligned.length, 2);
+    assert.deepEqual(
+      aligned[0].words.map((w) => w.text),
+      ['First', 'line', 'words']
+    );
+    // "Second" must remain aligned near 3.0s rather than shifting left after the mismatch
+    assert.ok(Math.abs(aligned[1].words[0].startSec - 3.0) < 0.15);
+    assert.ok(aligned[0].words.every((w) => Number.isFinite(w.startSec) && w.endSec > w.startSec));
+
+    // Short 2-second waveform must not invert or overflow duration
+    const shortEnv = new Float32Array(100).fill(0.5);
+    const shortAligned = alignLyricsWithWaveform('One two\nThree four', 2.0, shortEnv, 50);
+    for (const ln of shortAligned) {
+      assert.ok(ln.startSec >= 0 && ln.endSec <= 2.0 + 1e-6);
+      assert.ok(ln.startSec < ln.endSec);
+    }
+  });
+
+  it('recognizes vocals.wav stem hint and falls back cleanly on near-silent tracks', () => {
+    const mono = new Float32Array(44100 * 2); // silent 2s buffer
+    const stemHint = detectVocalFilenameHint('song_(Vocals)_htdemucs.wav');
+    const plainVocals = detectVocalFilenameHint('vocals.wav');
+    assert.equal(stemHint, 'vocal');
+    assert.equal(plainVocals, 'vocal');
+
+    const silentResult = classifyAudioChannels(mono, null, 44100, 'quiet.wav');
+    assert.equal(silentResult.classification, 'isolated_vocal');
+  });
+
+  it('validates deep project JSON word timings and relative project folder paths', () => {
+    const validRelativeJson = JSON.stringify({
+      app: 'KaraoCraft',
+      version: 3,
+      title: 'Portable Project',
+      vocalPath: './vocal_main.flac',
+      rawLyrics: 'Hello world',
+      options: { aspectRatio: '16:9', linesPerFrame: 2 },
+      lines: [
+        {
+          id: 'l0',
+          frameIndex: 0,
+          text: 'Hello world',
+          startSec: 1.0,
+          endSec: 2.5,
+          words: [
+            { id: 'w0', text: 'Hello', startSec: 1.0, endSec: 1.7 },
+            { id: 'w1', text: 'world', startSec: 1.7, endSec: 2.5 },
+          ],
+        },
+      ],
+    });
+    const parsed = parseAndValidateProjectJson(validRelativeJson);
+    assert.equal(parsed.vocalPath, './vocal_main.flac');
+
+    const badWordsJson = JSON.stringify({
+      app: 'KaraoCraft',
+      version: 2,
+      lines: [
+        {
+          id: 'l0',
+          frameIndex: 0,
+          text: 'Broken',
+          startSec: 1.0,
+          endSec: 2.0,
+          words: [{ id: 'w0', text: 'Broken', startSec: 'NaN', endSec: 2.0 }],
+        },
+      ],
+    });
+    assert.throws(() => parseAndValidateProjectJson(badWordsJson));
+  });
+
+  it('manages KaraokeAudioEngine mixer state, limiter routing, primaryTrackId, and reset lifecycle', async () => {
+    const makeMockParam = (v: number) => ({
+      value: v,
+      setValueAtTime() {},
+      linearRampToValueAtTime() {},
+      setTargetAtTime() {},
+      cancelScheduledValues() {},
+    });
+    let suspended = false;
+    const mockCtx = {
+      state: 'running',
+      currentTime: 0,
+      destination: {},
+      suspend: async () => {
+        suspended = true;
+      },
+      resume: async () => {
+        suspended = false;
+      },
+      createGain: () => ({
+        gain: makeMockParam(1),
+        connect() {},
+        disconnect() {},
+      }),
+      createDynamicsCompressor: () => ({
+        threshold: makeMockParam(-1.5),
+        knee: makeMockParam(4),
+        ratio: makeMockParam(12),
+        attack: makeMockParam(0.002),
+        release: makeMockParam(0.08),
+        connect() {},
+        disconnect() {},
+      }),
+      createBufferSource: () => ({
+        buffer: null,
+        playbackRate: makeMockParam(1),
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start() {},
+        stop() {},
+      }),
+      decodeAudioData: async () => ({
+        duration: 12.0,
+        sampleRate: 44100,
+        numberOfChannels: 1,
+        length: 44100 * 12,
+        getChannelData: () => new Float32Array(44100),
+      }),
+    } as unknown as AudioContext;
+
+    const engine = new KaraokeAudioEngine(() => mockCtx);
+    assert.equal(engine.shouldEngageLimiter(), false);
+    engine.setPrimaryTrackId('track-custom');
+    assert.equal(engine.isPlaying(), false);
+
+    // Loading vocal decodes without cloning huge buffers or throwing
+    const fakeWav = {
+      name: 'vocals.wav',
+      arrayBuffer: async () => new ArrayBuffer(16),
+    } as unknown as File;
+    const decoded = await engine.loadVocalFile(fakeWav);
+    assert.equal(decoded.duration, 12.0);
+    assert.equal(decoded.classification.classification, 'isolated_vocal');
+
+    engine.reset();
+    assert.equal(suspended, true);
+    assert.equal(engine.getCurrentTime(), 0);
   });
 });

@@ -17,13 +17,15 @@ import {
 const project = useProjectStore();
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const isDragging = ref(false);
+let dragDepth = 0;
+let disposed = false;
 let unlistenDragDrop: PlatformUnlisten | null = null;
 
 const AUDIO_EXT_RE = /\.(wav|mp3|m4a|flac|aac|ogg|opus|mp4|mov|mkv|webm|aif|aiff)$/i;
 
 onMounted(async () => {
   if (!project.isTauriEnv) return;
-  unlistenDragDrop = await listenWindowFileDrop(async (event) => {
+  const unlisten = await listenWindowFileDrop(async (event) => {
     if (project.isBusySubmitting) return;
     if (event.type === 'enter' || event.type === 'over') {
       isDragging.value = true;
@@ -33,15 +35,23 @@ onMounted(async () => {
       isDragging.value = false;
       const paths = event.paths;
       if (!paths || paths.length === 0) return;
-      const audioPath = paths.find((p) => AUDIO_EXT_RE.test(p)) || paths[0];
+      const audioPath = paths.find((p) => AUDIO_EXT_RE.test(p));
       if (audioPath) {
         await project.loadVocalFromPath(audioPath);
+      } else {
+        project.audioError = 'Unsupported file type. Please drop an audio file (.wav, .mp3, .flac, .m4a, etc.) or use Open Project for .json files.';
       }
     }
   });
+  if (disposed) {
+    unlisten();
+  } else {
+    unlistenDragDrop = unlisten;
+  }
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   unlistenDragDrop?.();
 });
 
@@ -68,12 +78,33 @@ async function handleFileSelect(e: Event) {
   input.value = '';
 }
 
-async function handleDrop(e: DragEvent) {
-  isDragging.value = false;
-  const file = e.dataTransfer?.files?.[0];
-  if (file) {
-    await project.selectVocalFile(file);
+function onZoneDragEnter() {
+  dragDepth++;
+  isDragging.value = true;
+}
+
+function onZoneDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) {
+    isDragging.value = false;
   }
+}
+
+async function handleDrop(e: DragEvent) {
+  dragDepth = 0;
+  isDragging.value = false;
+  if (project.isBusySubmitting) return;
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  if (file.name.toLowerCase().endsWith('.json')) {
+    try {
+      await project.loadProjectFile(file);
+    } catch {
+      // Error surfaced via project.projectFileError
+    }
+    return;
+  }
+  await project.selectVocalFile(file);
 }
 </script>
 
@@ -101,8 +132,9 @@ async function handleDrop(e: DragEvent) {
             />
 
             <div
+              @dragenter.prevent="onZoneDragEnter"
               @dragover.prevent="isDragging = true"
-              @dragleave.prevent="isDragging = false"
+              @dragleave.prevent="onZoneDragLeave"
               @drop.prevent="handleDrop"
               class="rounded-2xl border-2 border-dashed transition-all p-4 text-center flex flex-col items-center justify-center min-h-[140px]"
               :class="
@@ -164,7 +196,7 @@ async function handleDrop(e: DragEvent) {
             </div>
 
             <!-- Audio Error Banner -->
-            <p v-if="project.audioError" class="mt-2 text-xs font-medium text-red-600 text-center">
+            <p v-if="project.audioError" class="mt-2 text-xs font-medium text-red-600 text-center select-text">
               {{ project.audioError }}
             </p>
 
@@ -285,7 +317,7 @@ async function handleDrop(e: DragEvent) {
             <!-- Separation Error Banner -->
             <div
               v-if="project.separationError"
-              class="mt-2.5 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2 text-xs text-amber-950 whitespace-pre-line"
+              class="mt-2.5 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2 text-xs text-amber-950 whitespace-pre-line select-text"
             >
               {{ project.separationError }}
             </div>
@@ -306,9 +338,10 @@ async function handleDrop(e: DragEvent) {
               <input
                 id="setup-title"
                 v-model="project.title"
+                :disabled="project.isBusySubmitting"
                 type="text"
                 placeholder="Song Title"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple"
+                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple disabled:opacity-60"
               />
             </div>
 
@@ -319,9 +352,10 @@ async function handleDrop(e: DragEvent) {
               <input
                 id="setup-artist"
                 v-model="project.artist"
+                :disabled="project.isBusySubmitting"
                 type="text"
                 placeholder="Artist Name"
-                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple"
+                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple disabled:opacity-60"
               />
             </div>
           </div>
@@ -348,9 +382,10 @@ async function handleDrop(e: DragEvent) {
               <div class="relative group">
                 <button
                   type="button"
+                  :disabled="project.isBusySubmitting"
                   @click="project.toSentenceCaseLyrics()"
                   aria-label="Sentence case"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors"
+                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <CaseSensitive class="w-4 h-4" />
                 </button>
@@ -365,9 +400,10 @@ async function handleDrop(e: DragEvent) {
               <div class="relative group">
                 <button
                   type="button"
+                  :disabled="project.isBusySubmitting"
                   @click="project.toUpperCaseLyrics()"
                   aria-label="Uppercase"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors"
+                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <CaseUpper class="w-4 h-4" />
                 </button>
@@ -382,9 +418,10 @@ async function handleDrop(e: DragEvent) {
               <div class="relative group">
                 <button
                   type="button"
+                  :disabled="project.isBusySubmitting"
                   @click="project.stripSectionHeaders()"
                   aria-label="Remove [Tags]"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors"
+                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <Eraser class="w-4 h-4" />
                 </button>
@@ -399,9 +436,10 @@ async function handleDrop(e: DragEvent) {
 
           <textarea
             v-model="project.rawLyrics"
+            :disabled="project.isBusySubmitting"
             rows="10"
             placeholder="Paste full song lyrics here (one phrase per line, blank line between verses)..."
-            class="w-full flex-1 rounded-xl border border-slate-300 bg-white p-3.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none min-h-[235px]"
+            class="w-full flex-1 rounded-xl border border-slate-300 bg-white p-3.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none min-h-[235px] disabled:opacity-60"
           ></textarea>
         </div>
 

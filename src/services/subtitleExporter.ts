@@ -42,8 +42,13 @@ export function getResolutionDimensions(
  * Converts #RRGGBB hex to ASS &HAABBGGRR color format (00 = opaque).
  */
 export function hexToAssColor(hex: string, alphaHex = '00'): string {
-  const clean = hex.trim().replace('#', '');
-  if (clean.length !== 6) return `&H${alphaHex}FFFFFF`;
+  let clean = hex.trim().replace('#', '');
+  if (clean.length === 3 && /^[0-9a-fA-F]{3}$/.test(clean)) {
+    clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+  }
+  if (clean.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return `&H${alphaHex}FFFFFF`;
+  }
   const r = clean.slice(0, 2).toUpperCase();
   const g = clean.slice(2, 4).toUpperCase();
   const b = clean.slice(4, 6).toUpperCase();
@@ -51,7 +56,8 @@ export function hexToAssColor(hex: string, alphaHex = '00'): string {
 }
 
 export function formatAssTimestamp(sec: number): string {
-  const clamped = Math.max(0, sec);
+  const safe = Number.isFinite(sec) ? sec : 0;
+  const clamped = Math.max(0, safe);
   const totalCs = Math.round(clamped * 100);
   const cs = totalCs % 100;
   const totalSec = Math.floor(totalCs / 100);
@@ -63,7 +69,8 @@ export function formatAssTimestamp(sec: number): string {
 }
 
 export function formatLrcTimestamp(sec: number): string {
-  const clamped = Math.max(0, sec);
+  const safe = Number.isFinite(sec) ? sec : 0;
+  const clamped = Math.max(0, safe);
   const totalCs = Math.round(clamped * 100);
   const cs = totalCs % 100;
   const totalSec = Math.floor(totalCs / 100);
@@ -166,13 +173,15 @@ export function computeFadeOpacity(
   fadeOutSec = DEFAULT_FADE_OUT_SEC
 ): number {
   if (currentTimeSec < startSec || currentTimeSec > endSec) return 0;
+  let inOpacity = 1;
+  let outOpacity = 1;
   if (fadeInSec > 0 && currentTimeSec < startSec + fadeInSec) {
-    return Math.max(0, Math.min(1, (currentTimeSec - startSec) / fadeInSec));
+    inOpacity = Math.max(0, Math.min(1, (currentTimeSec - startSec) / fadeInSec));
   }
   if (fadeOutSec > 0 && currentTimeSec > endSec - fadeOutSec) {
-    return Math.max(0, Math.min(1, (endSec - currentTimeSec) / fadeOutSec));
+    outOpacity = Math.max(0, Math.min(1, (endSec - currentTimeSec) / fadeOutSec));
   }
-  return 1;
+  return Math.min(inOpacity, outOpacity);
 }
 
 export const OUTRO_WATERMARK_TEXT = 'github.com/hubert17/KaraoCraft';
@@ -603,7 +612,7 @@ export function buildKaraokePresentationTimeline(params: {
       // If this is Line 0 of group i and it swaps out early to show group i+1's first line:
       // Strictly cap at earlySwapOutSec - 0.05 so it NEVER overlaps the incoming lookahead line.
       if (idxInGroup === 0 && earlySwapOutSec !== undefined) {
-        lineEnd = Number((earlySwapOutSec - 0.05).toFixed(3));
+        lineEnd = Number(Math.max(lineStart + 0.05, earlySwapOutSec - 0.05).toFixed(3));
       }
 
       scheduledLines.push({
@@ -1087,23 +1096,37 @@ export function buildMultiTrackPresentationTimeline(params: {
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     let overlapsOther = false;
-    for (let j = 0; j < events.length; j++) {
-      if (i === j) continue;
+    for (let j = i - 1; j >= 0; j--) {
       const other = events[j];
-      if (
-        other.trackIndex !== ev.trackIndex &&
-        other.line.startSec < ev.line.endSec + 0.1 &&
-        ev.line.startSec < other.line.endSec + 0.1
-      ) {
+      if (other.line.endSec + 0.1 <= ev.line.startSec) break;
+      if (other.trackIndex !== ev.trackIndex) {
         overlapsOther = true;
         break;
+      }
+    }
+    if (!overlapsOther) {
+      for (let j = i + 1; j < events.length; j++) {
+        const other = events[j];
+        if (other.line.startSec >= ev.line.endSec + 0.1) break;
+        if (other.trackIndex !== ev.trackIndex) {
+          overlapsOther = true;
+          break;
+        }
       }
     }
 
     if (effectiveSlots === 1) {
       ev.slotIndex = 0;
     } else if (overlapsOther) {
-      ev.slotIndex = ev.trackIndex === primaryIdx ? 0 : 1;
+      if (ev.trackIndex === primaryIdx) {
+        ev.slotIndex = 0;
+      } else if (slotBusyUntil[1] <= ev.line.startSec + 0.05) {
+        ev.slotIndex = 1;
+      } else if (slotBusyUntil[0] <= ev.line.startSec + 0.05) {
+        ev.slotIndex = 0;
+      } else {
+        ev.slotIndex = slotBusyUntil[1] <= slotBusyUntil[0] ? 1 : 0;
+      }
     } else {
       const candidate = rollingSlot % effectiveSlots;
       const alt = (candidate + 1) % effectiveSlots;
@@ -1117,6 +1140,10 @@ export function buildMultiTrackPresentationTimeline(params: {
     slotBusyUntil[ev.slotIndex] = Math.max(slotBusyUntil[ev.slotIndex], ev.line.endSec);
   }
 
+  const allActiveLines = events.map((e) => e.line);
+  const unionLayout = buildUnionTimelineLayout(allActiveLines, durationSec, title, artist);
+  const breakWindows = unionLayout.breakScheduled.filter((b) => b.isBreak);
+
   for (let slot = 0; slot < effectiveSlots; slot++) {
     const slotEvents = events.filter((e) => e.slotIndex === slot);
     for (let k = 0; k < slotEvents.length; k++) {
@@ -1129,24 +1156,27 @@ export function buildMultiTrackPresentationTimeline(params: {
       cur.displayStartSec = Number(Math.min(cur.line.startSec, idealStart).toFixed(3));
 
       const nextStart = next ? next.line.startSec : Math.max(durationSec, cur.line.endSec + 2.5);
+      const nextBanner = breakWindows.find((b) => b.displayStartSec > cur.line.endSec);
       const gapToNext = nextStart - cur.line.endSec;
       const hold =
-        !next && gapToNext >= FINAL_LYRIC_POST_HOLD_SEC + 0.8
+        !next && !nextBanner && gapToNext >= FINAL_LYRIC_POST_HOLD_SEC + 0.8
           ? FINAL_LYRIC_POST_HOLD_SEC
           : gapToNext >= BREAK_GAP_THRESHOLD_SEC
             ? 2.0
             : gapToNext >= INCOMING_LEAD_IN_SEC + 0.5
               ? Math.min(1.8, gapToNext - INCOMING_LEAD_IN_SEC - 0.12)
               : Math.max(0.06, Math.min(0.55, gapToNext * 0.45));
-      cur.displayEndSec = Number(Math.min(nextStart - 0.08, cur.line.endSec + hold).toFixed(3));
+      let capEnd = nextStart - 0.08;
+      if (nextBanner) {
+        capEnd = Math.min(capEnd, nextBanner.displayStartSec - 0.15);
+      }
+      cur.displayEndSec = Number(Math.min(capEnd, cur.line.endSec + hold).toFixed(3));
       if (cur.displayEndSec <= cur.line.endSec) {
         cur.displayEndSec = Number((cur.line.endSec + 0.05).toFixed(3));
       }
     }
   }
 
-  const allActiveLines = events.map((e) => e.line);
-  const unionLayout = buildUnionTimelineLayout(allActiveLines, durationSec, title, artist);
   const scheduledLines: ScheduledKaraokeLine[] = [...unionLayout.breakScheduled];
 
   for (const ev of events) {
@@ -1291,12 +1321,25 @@ export function buildBackgroundOpacityRamps(
   return ramps;
 }
 
+const cachedBgRamps = new WeakMap<
+  KaraokePresentationTimeline,
+  { durationSec: number; ramps: BackgroundOpacityRamp[] }
+>();
+
 export function computeBackgroundImageOpacity(
   currentTimeSec: number,
   timeline: KaraokePresentationTimeline,
   durationSec: number
 ): number {
-  const ramps = buildBackgroundOpacityRamps(timeline, durationSec);
+  let cached = cachedBgRamps.get(timeline);
+  if (!cached || Math.abs(cached.durationSec - durationSec) > 0.01) {
+    cached = {
+      durationSec,
+      ramps: buildBackgroundOpacityRamps(timeline, durationSec),
+    };
+    cachedBgRamps.set(timeline, cached);
+  }
+  const ramps = cached.ramps;
   if (ramps.length === 0) return BG_FULL_OPACITY;
 
   const t = Math.max(0, currentTimeSec);
@@ -1375,6 +1418,7 @@ export function generateAssSubtitle(params: {
 
   const styles: string[] = [
     `Style: Karaoke,Helvetica Neue,${track0SizePx},${track0PrimaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${track0OutlinePx},0,5,${marginL},${marginR},20,1`,
+    `Style: Banner,Helvetica Neue,${fontSizePx},${primaryAss},${secondaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${outlinePx},0,5,${marginL},${marginR},20,1`,
     `Style: TitleCard,Helvetica Neue,${Math.round(fontSizePx * 1.18)},${secondaryAss},${secondaryAss},${outlineAss},${backAss},-1,0,0,0,100,100,0,0,1,${outlinePx},0,5,60,60,20,1`,
     `Style: ArtistCard,Helvetica Neue,${Math.round(fontSizePx * 0.78)},${primaryAss},${primaryAss},${outlineAss},${backAss},${boldFlag},0,0,0,100,100,0,0,1,${Math.max(0, Number((outlinePx * 0.8).toFixed(1)))},0,5,60,60,20,1`,
     `Style: IntroStaff,Helvetica Neue,20,&H1CFFF6EB,&H1CFFF6EB,${hexToAssColor(options.outlineColor, '40')},&H80000000,0,0,0,0,100,100,0,0,1,1.8,0,7,0,0,0,1`,
@@ -1404,9 +1448,10 @@ export function generateAssSubtitle(params: {
     );
   }
 
+  const safeInfoTitle = (title || 'Untitled Karaoke').replace(/[\r\n]+/g, ' ').trim();
   const out: string[] = [
     '[Script Info]',
-    `Title: ${title || 'Untitled Karaoke'}`,
+    `Title: ${safeInfoTitle}`,
     'ScriptType: v4.00+',
     'WrapStyle: 0',
     'ScaledBorderAndShadow: yes',
@@ -1526,10 +1571,10 @@ export function generateAssSubtitle(params: {
 
       // Soft outer glow halo layer (cached static glyph in libass -> zero performance cost)
       out.push(
-        `Dialogue: ${fgLayer + 1},${formatAssTimestamp(card.startSec)},${formatAssTimestamp(card.endSec)},IntroClef,,0,0,0,,{${BS}an5${BS}pos(${clefX},${staffCenterY})${BS}bord${glowBorder}${BS}blur6${BS}3c${hexToAssColor(options.activeColor, '')}${BS}3a&H45&${BS}fad(${fi},${fo})}𝄞`
+        `Dialogue: ${fgLayer + 1},${formatAssTimestamp(card.startSec)},${formatAssTimestamp(card.endSec)},IntroClef,,0,0,0,,{${BS}an5${BS}pos(${clefX},${staffCenterY})${BS}bord${glowBorder}${BS}blur6${BS}3c${hexToAssColor(options.activeColor, '')}&${BS}3a&H45&${BS}fad(${fi},${fo})}𝄞`
       );
       out.push(
-        `Dialogue: ${fgLayer + 1},${formatAssTimestamp(card.startSec)},${formatAssTimestamp(card.endSec)},IntroBrand,,0,0,0,,{${BS}an5${BS}pos(${brandX},${brandY})${BS}bord${glowBorder}${BS}blur6${BS}3c${hexToAssColor(options.activeColor, '')}${BS}3a&H45&${BS}fad(${fi},${fo})}KaraoCraft`
+        `Dialogue: ${fgLayer + 1},${formatAssTimestamp(card.startSec)},${formatAssTimestamp(card.endSec)},IntroBrand,,0,0,0,,{${BS}an5${BS}pos(${brandX},${brandY})${BS}bord${glowBorder}${BS}blur6${BS}3c${hexToAssColor(options.activeColor, '')}&${BS}3a&H45&${BS}fad(${fi},${fo})}KaraoCraft`
       );
 
       // Crisp foreground core layer
@@ -1562,8 +1607,9 @@ export function generateAssSubtitle(params: {
     const lineY = Math.round(boxTopPx + (topPct / 100) * boxHeightPx);
     const fadeInMs = Math.round(item.fadeInSec * 1000);
     const fadeOutMs = Math.round(item.fadeOutSec * 1000);
-    const styleName =
-      !item.isBreak && item.trackIndex && item.trackIndex > 0
+    const styleName = item.isBreak
+      ? 'Banner'
+      : item.trackIndex && item.trackIndex > 0
         ? `Karaoke${item.trackIndex}`
         : 'Karaoke';
     const mode = item.highlightMode ?? 'sweep';
@@ -1579,7 +1625,7 @@ export function generateAssSubtitle(params: {
             `${escapeAssText(w.text)}${wIdx < item.line.words.length - 1 && w.spaceAfter !== false ? ' ' : ''}`
         )
         .join('');
-      chunks.push(`{${BS}1c${secondaryAss}}${joined}`);
+      chunks.push(`{${BS}1c${hexToAssColor(options.unsungColor, '')}&}${joined}`);
     } else if (mode === 'line' && !item.isBreak) {
       const leadSec = Math.max(0, item.line.startSec - item.displayStartSec);
       const leadCs = Math.max(0, Math.round(leadSec * 100));
@@ -1594,19 +1640,26 @@ export function generateAssSubtitle(params: {
       }
       chunks.push(`{${BS}k1}${joined}`);
     } else {
-      let cursorSec = item.displayStartSec;
+      let emittedCs = 0;
       item.line.words.forEach((word, wIdx) => {
-        const gapSec = word.startSec - cursorSec;
-        if (gapSec > 0.01) {
-          const gapCs = Math.max(1, Math.round(gapSec * 100));
+        const targetStartCs = Math.max(
+          emittedCs,
+          Math.round((word.startSec - item.displayStartSec) * 100)
+        );
+        const gapCs = targetStartCs - emittedCs;
+        if (gapCs > 0) {
           chunks.push(`{${BS}k${gapCs}}`);
-          cursorSec += gapCs / 100;
+          emittedCs += gapCs;
         }
-        const durCs = Math.max(1, Math.round((word.endSec - Math.max(cursorSec, word.startSec)) * 100));
+        const targetEndCs = Math.max(
+          emittedCs + 1,
+          Math.round((word.endSec - item.displayStartSec) * 100)
+        );
+        const durCs = targetEndCs - emittedCs;
         const suffix =
           wIdx < item.line.words.length - 1 && word.spaceAfter !== false ? ' ' : '';
         chunks.push(`{${BS}kf${durCs}}${escapeAssText(word.text)}${suffix}`);
-        cursorSec = word.endSec;
+        emittedCs += durCs;
       });
     }
 
@@ -1657,7 +1710,34 @@ export function generateAssSubtitle(params: {
 }
 
 function escapeAssText(text: string): string {
-  return text.split('{').join('(').split('}').join(')');
+  return text
+    .replace(/[\r\n]+/g, ' ')
+    .split(BS)
+    .join('＼')
+    .split('{')
+    .join('(')
+    .split('}')
+    .join(')');
+}
+
+function sanitizeLrcText(text: string): string {
+  return text
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[\[\]<>]/g, (ch) => (ch === '[' || ch === '<' ? '(' : ')'));
+}
+
+function formatLrcLine(line: AlignedLyricLine): string {
+  const lineTag = `[${formatLrcTimestamp(line.startSec)}]`;
+  const wordTags = line.words
+    .map((w, wIdx) => {
+      const space = wIdx < line.words.length - 1 && w.spaceAfter !== false ? ' ' : '';
+      return `<${formatLrcTimestamp(w.startSec)}>${sanitizeLrcText(w.text)}${space}`;
+    })
+    .join('');
+  const lastWordEnd =
+    line.words.length > 0 ? line.words[line.words.length - 1].endSec : line.endSec;
+  const endTag = `<${formatLrcTimestamp(Math.max(line.startSec, lastWordEnd))}>`;
+  return `${lineTag}${wordTags}${endTag}`;
 }
 
 /**
@@ -1670,9 +1750,11 @@ export function generateEnhancedLrc(params: {
   tracks?: PresentationTrackInput[];
 }): string {
   const { title, artist, lines, tracks } = params;
+  const safeTitle = sanitizeLrcText(title || 'Untitled');
+  const safeArtist = sanitizeLrcText(artist || 'Unknown Artist');
   const out: string[] = [
-    `[ti:${title || 'Untitled'}]`,
-    `[ar:${artist || 'Unknown Artist'}]`,
+    `[ti:${safeTitle}]`,
+    `[ar:${safeArtist}]`,
     '[by:KaraoCraft]',
     '',
   ];
@@ -1693,34 +1775,27 @@ export function generateEnhancedLrc(params: {
     });
     entries.sort((a, b) => a.line.startSec - b.line.startSec || a.trackIndex - b.trackIndex);
 
+    let lastGroupStartSec = -Infinity;
     for (const { line } of entries) {
-      if (line.stanzaBreakBefore) {
+      if (
+        line.stanzaBreakBefore &&
+        Math.abs(line.startSec - lastGroupStartSec) > 0.05 &&
+        out[out.length - 1] !== ''
+      ) {
         out.push('');
       }
-      const lineTag = `[${formatLrcTimestamp(line.startSec)}]`;
-      const wordTags = line.words
-        .map((w, wIdx) => {
-          const space = wIdx < line.words.length - 1 && w.spaceAfter !== false ? ' ' : '';
-          return `<${formatLrcTimestamp(w.startSec)}>${w.text}${space}`;
-        })
-        .join('');
-      out.push(`${lineTag}${wordTags}`);
+      out.push(formatLrcLine(line));
+      lastGroupStartSec = line.startSec;
     }
     return out.join(LF) + LF;
   }
 
   for (const line of lines) {
-    if (line.stanzaBreakBefore) {
+    if (!line.text.trim() || line.words.length === 0) continue;
+    if (line.stanzaBreakBefore && out[out.length - 1] !== '') {
       out.push('');
     }
-    const lineTag = `[${formatLrcTimestamp(line.startSec)}]`;
-    const wordTags = line.words
-      .map((w, wIdx) => {
-        const space = wIdx < line.words.length - 1 && w.spaceAfter !== false ? ' ' : '';
-        return `<${formatLrcTimestamp(w.startSec)}>${w.text}${space}`;
-      })
-      .join('');
-    out.push(`${lineTag}${wordTags}`);
+    out.push(formatLrcLine(line));
   }
 
   return out.join(LF) + LF;
@@ -1782,7 +1857,8 @@ function validateLineArray(arr: unknown[], allowEmpty = false) {
   if (!allowEmpty && arr.length === 0) {
     throw new Error('Invalid KaraoCraft project file: lyric lines array cannot be empty.');
   }
-  for (const item of arr) {
+  for (let lIdx = 0; lIdx < arr.length; lIdx++) {
+    const item = arr[lIdx];
     if (!item || typeof item !== 'object') {
       throw new Error('Invalid KaraoCraft project file: malformed lyric line entry.');
     }
@@ -1790,12 +1866,81 @@ function validateLineArray(arr: unknown[], allowEmpty = false) {
     if (
       typeof line.text !== 'string' ||
       typeof line.startSec !== 'number' ||
+      !Number.isFinite(line.startSec) ||
       typeof line.endSec !== 'number' ||
+      !Number.isFinite(line.endSec) ||
+      line.endSec < line.startSec ||
       !Array.isArray(line.words)
     ) {
-      throw new Error('Invalid KaraoCraft project file: lyric lines are missing timing or word data.');
+      throw new Error('Invalid KaraoCraft project file: lyric lines are missing valid timing or word data.');
+    }
+    if (typeof line.id !== 'string' || !line.id) {
+      line.id = `line-${lIdx}`;
+    }
+    if (typeof line.stanzaBreakBefore !== 'boolean') {
+      line.stanzaBreakBefore = false;
+    }
+    if (typeof line.frameIndex !== 'number' || !Number.isFinite(line.frameIndex)) {
+      line.frameIndex = 0;
+    }
+    for (let wIdx = 0; wIdx < line.words.length; wIdx++) {
+      const wRaw = line.words[wIdx];
+      if (!wRaw || typeof wRaw !== 'object') {
+        throw new Error('Invalid KaraoCraft project file: malformed word entry inside lyric line.');
+      }
+      const w = wRaw as Record<string, unknown>;
+      if (
+        typeof w.text !== 'string' ||
+        typeof w.startSec !== 'number' ||
+        !Number.isFinite(w.startSec) ||
+        typeof w.endSec !== 'number' ||
+        !Number.isFinite(w.endSec) ||
+        w.endSec < w.startSec
+      ) {
+        throw new Error('Invalid KaraoCraft project file: word segment has invalid timing or text.');
+      }
+      if (typeof w.id !== 'string' || !w.id) {
+        w.id = `word-${lIdx}-${wIdx}`;
+      }
     }
   }
+}
+
+function sanitizeProjectOptions(rawOpts: Record<string, unknown>): Partial<KaraokeVisualOptions> {
+  const safe: Partial<KaraokeVisualOptions> = {};
+  if (rawOpts.aspectRatio === '4:3' || rawOpts.aspectRatio === '16:9') {
+    safe.aspectRatio = rawOpts.aspectRatio;
+  }
+  if (typeof rawOpts.bgColor === 'string') safe.bgColor = rawOpts.bgColor;
+  if (typeof rawOpts.activeColor === 'string') safe.activeColor = rawOpts.activeColor;
+  if (typeof rawOpts.unsungColor === 'string') safe.unsungColor = rawOpts.unsungColor;
+  if (typeof rawOpts.outlineColor === 'string') safe.outlineColor = rawOpts.outlineColor;
+  if (typeof rawOpts.textSize === 'number' && Number.isFinite(rawOpts.textSize)) {
+    safe.textSize = Math.max(16, Math.min(64, Math.round(rawOpts.textSize)));
+  }
+  if (typeof rawOpts.bold === 'boolean') safe.bold = rawOpts.bold;
+  if (typeof rawOpts.outline === 'boolean') safe.outline = rawOpts.outline;
+  if (typeof rawOpts.hCenter === 'boolean') safe.hCenter = rawOpts.hCenter;
+  if (typeof rawOpts.vCenter === 'boolean') safe.vCenter = rawOpts.vCenter;
+  if (typeof rawOpts.linesPerFrame === 'number' && Number.isFinite(rawOpts.linesPerFrame)) {
+    safe.linesPerFrame = Math.max(1, Math.min(8, Math.round(rawOpts.linesPerFrame)));
+  }
+  if (rawOpts.multiTrackLayout === 'sections' || rawOpts.multiTrackLayout === 'grouped') {
+    safe.multiTrackLayout = rawOpts.multiTrackLayout;
+  }
+  if (typeof rawOpts.boxLeft === 'number' && Number.isFinite(rawOpts.boxLeft)) {
+    safe.boxLeft = Math.max(0.02, Math.min(0.95, rawOpts.boxLeft));
+  }
+  if (typeof rawOpts.boxTop === 'number' && Number.isFinite(rawOpts.boxTop)) {
+    safe.boxTop = Math.max(0.02, Math.min(0.95, rawOpts.boxTop));
+  }
+  if (typeof rawOpts.boxWidth === 'number' && Number.isFinite(rawOpts.boxWidth)) {
+    safe.boxWidth = Math.max(0.25, Math.min(0.96, rawOpts.boxWidth));
+  }
+  if (typeof rawOpts.boxHeight === 'number' && Number.isFinite(rawOpts.boxHeight)) {
+    safe.boxHeight = Math.max(0.16, Math.min(0.92, rawOpts.boxHeight));
+  }
+  return safe;
 }
 
 export function parseAndValidateProjectJson(rawText: string): KaraoCraftProjectData {
@@ -1811,25 +1956,32 @@ export function parseAndValidateProjectJson(rawText: string): KaraoCraftProjectD
   }
 
   const data = parsed as Record<string, unknown>;
-  const hasValidVersion = typeof data.version === 'number' && data.version >= 1;
+  const hasValidVersion = typeof data.version === 'number' && Number.isFinite(data.version) && data.version >= 1 && data.version <= 10;
   const hasValidApp = data.app === undefined || data.app === 'KaraoCraft';
   const hasRawLyrics = typeof data.rawLyrics === 'string';
   const hasLines = Array.isArray(data.lines) && data.lines.length > 0;
+  const hasTracks = Array.isArray(data.tracks) && data.tracks.length > 0 && data.tracks.length <= 3;
   const hasOptions = data.options !== null && typeof data.options === 'object' && !Array.isArray(data.options);
 
-  if (!hasValidVersion || !hasValidApp || !hasRawLyrics || !hasLines || !hasOptions) {
+  if (!hasValidVersion || !hasValidApp || !hasRawLyrics || (!hasLines && !hasTracks) || !hasOptions) {
     throw new Error(
       'Invalid KaraoCraft project file: this JSON file is not a valid KaraoCraft project.'
     );
   }
 
-  validateLineArray(data.lines as unknown[], false);
+  if (Array.isArray(data.lines)) {
+    validateLineArray(data.lines as unknown[], hasTracks);
+  } else {
+    data.lines = [];
+  }
 
   if (data.tracks !== undefined) {
     if (!Array.isArray(data.tracks) || data.tracks.length === 0 || data.tracks.length > 3) {
       throw new Error('Invalid KaraoCraft project file: tracks must be an array of 1 to 3 tracks.');
     }
-    for (const tr of data.tracks as unknown[]) {
+    let sawPrimary = false;
+    for (let idx = 0; idx < data.tracks.length; idx++) {
+      const tr = data.tracks[idx];
       if (!tr || typeof tr !== 'object') {
         throw new Error('Invalid KaraoCraft project file: malformed track entry.');
       }
@@ -1838,8 +1990,23 @@ export function parseAndValidateProjectJson(rawText: string): KaraoCraftProjectD
         throw new Error('Invalid KaraoCraft project file: track is missing rawLyrics or lines.');
       }
       validateLineArray(track.lines as unknown[], true);
+      if (track.isPrimary === true) {
+        if (sawPrimary) {
+          track.isPrimary = false;
+        } else {
+          sawPrimary = true;
+        }
+      }
+    }
+    if (!sawPrimary) {
+      (data.tracks[0] as Record<string, unknown>).isPrimary = true;
+    }
+    const primaryTr = (data.tracks as Record<string, unknown>[]).find((t) => t.isPrimary === true);
+    if ((data.lines as unknown[]).length === 0 && primaryTr && Array.isArray(primaryTr.lines)) {
+      data.lines = primaryTr.lines;
     }
   }
 
+  data.options = sanitizeProjectOptions(data.options as Record<string, unknown>);
   return data as unknown as KaraoCraftProjectData;
 }

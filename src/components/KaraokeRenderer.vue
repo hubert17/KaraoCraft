@@ -31,7 +31,7 @@ const wrapWidthPx = ref(960);
 const stageRef = ref<HTMLDivElement | null>(null);
 const stageWidthPx = ref(480);
 const stageHeightPx = ref(360);
-const isDraggingCorner = ref<string | null>(null);
+let activeDragCleanup: (() => void) | null = null;
 
 let resizeObserver: ResizeObserver | null = null;
 
@@ -62,6 +62,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   resizeObserver?.disconnect();
+  activeDragCleanup?.();
 });
 
 const timeline = computed(() =>
@@ -357,7 +358,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
   e.preventDefault();
   e.stopPropagation();
 
-  isDraggingCorner.value = corner;
+  activeDragCleanup?.();
   const rect = stageRef.value.getBoundingClientRect();
   const initLeft = project.options.boxLeft;
   const initTop = project.options.boxTop;
@@ -417,14 +418,17 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
     });
   };
 
-  const onUp = () => {
-    isDraggingCorner.value = null;
+  const cleanup = () => {
     window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointerup', cleanup);
+    window.removeEventListener('pointercancel', cleanup);
+    activeDragCleanup = null;
   };
 
+  activeDragCleanup = cleanup;
   window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointerup', cleanup);
+  window.addEventListener('pointercancel', cleanup);
 }
 </script>
 
@@ -561,6 +565,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
           :style="{
             top: `${item.topPercent}%`,
             opacity: item.opacity,
+            fontFamily: `'Helvetica Neue', -apple-system, BlinkMacSystemFont, sans-serif`,
             fontSize: `${scaledFontSizePx * (item.fontScale ?? 1)}px`,
             fontWeight: project.options.bold ? 700 : 400,
           }"
@@ -585,11 +590,11 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
               {{ word.text }}
             </span>
 
-            <!-- Active Karaoke Sweep Wipe Layer -->
+            <!-- Active Karaoke Sweep Wipe Layer (GPU-composited clip-path) -->
             <span
-              class="absolute left-0 top-0 overflow-hidden whitespace-nowrap pointer-events-none"
+              class="absolute left-0 top-0 whitespace-nowrap pointer-events-none"
               :style="{
-                width: `${getWordFillPercent(item, word, wIdx)}%`,
+                clipPath: `inset(0 ${(100 - getWordFillPercent(item, word, wIdx)).toFixed(2)}% 0 0)`,
                 color: item.isBreak
                   ? project.options.activeColor
                   : (item.activeColor ?? project.options.activeColor),
@@ -632,7 +637,8 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
         class="absolute flex items-center gap-1.5 leading-none whitespace-nowrap pointer-events-none select-none z-10"
         :style="{
           top: '5.5%',
-          right: `${4 - broadcastBug.offsetXPercent}%`,
+          right: '4%',
+          transform: `translate3d(${broadcastBug.offsetXPercent}%, 0, 0)`,
           opacity: broadcastBug.opacity,
         }"
       >

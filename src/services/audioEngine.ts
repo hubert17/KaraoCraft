@@ -1,4 +1,4 @@
-import { classifyAudioChannels, type AudioClassificationResult } from './audioClassifier';
+import { classifyAudioChannels, type AudioClassificationResult } from './audioClassifier.ts';
 
 export interface DecodedVocalData {
   duration: number;
@@ -21,7 +21,7 @@ function dbToLinear(db: number): number {
   return Math.pow(10, db / 20);
 }
 
-class KaraokeAudioEngine {
+export class KaraokeAudioEngine {
   private ctx: AudioContext | null = null;
   private mixBus: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
@@ -43,6 +43,7 @@ class KaraokeAudioEngine {
   private backingVocalGain: GainNode | null = null;
   private melodyGuideGain: GainNode | null = null;
   private vocalMonitorTrackId: string | null = null;
+  private primaryTrackId = 'track-0';
 
   private mixMode: AudioMixMode = 'vocal';
   private playbackRate = 1.0;
@@ -51,6 +52,7 @@ class KaraokeAudioEngine {
   private melodyGuideGainDb = -3;
   private rafId: number | null = null;
   private listeners = new Set<TimeListener>();
+  private errorListeners = new Set<(message: string) => void>();
   private hasInstrumental = false;
   private hasBackingVocal = false;
   private hasMelodyGuide = false;
@@ -59,36 +61,52 @@ class KaraokeAudioEngine {
   private anchorOffsetSec = 0;
   private anchorCtxTime = 0;
   private durationSec = 0;
+  private playGeneration = 0;
+  private vocalLoadToken = 0;
   private instLoadToken = 0;
   private backingLoadToken = 0;
   private melodyLoadToken = 0;
+  private readonly audioCtxFactory?: () => AudioContext;
+
+  constructor(audioCtxFactory?: () => AudioContext) {
+    this.audioCtxFactory = audioCtxFactory;
+  }
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx();
+      if (this.audioCtxFactory) {
+        this.ctx = this.audioCtxFactory();
+      } else {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        this.ctx = new AudioCtx();
+      }
     }
     if (!this.mixBus) {
       this.mixBus = this.ctx.createGain();
       this.masterLimiter = this.ctx.createDynamicsCompressor();
-      this.masterLimiter.threshold.value = -1.0;
-      this.masterLimiter.knee.value = 3.0;
+      this.masterLimiter.threshold.value = -0.8;
+      this.masterLimiter.knee.value = 2.0;
       this.masterLimiter.ratio.value = 20.0;
       this.masterLimiter.attack.value = 0.003;
       this.masterLimiter.release.value = 0.08;
       this.masterLimiter.connect(this.ctx.destination);
-      this.mixBus.connect(this.ctx.destination);
-      this.limiterEngaged = false;
-      this.updateLimiterRouting();
+      // Keep mixBus permanently routed through transparent peak-limiter to avoid live disconnect clicks
+      this.mixBus.connect(this.masterLimiter);
+      this.limiterEngaged = true;
     }
     return this.ctx;
   }
 
-  private shouldEngageLimiter(): boolean {
+  shouldEngageLimiter(): boolean {
     if (this.mixMode === 'vocal' || !this.hasInstrumental) return false;
+    const multiStemSum =
+      this.mixMode === 'mix' ||
+      this.hasBackingVocal ||
+      (this.mixMode === 'melody' && this.hasMelodyGuide);
     return (
+      multiStemSum ||
       this.instrumentalGainDb >= 3.0 ||
       (this.hasBackingVocal && this.backingVocalGainDb >= 3.0) ||
       (this.mixMode === 'melody' && this.hasMelodyGuide && this.melodyGuideGainDb >= 3.0)
@@ -97,19 +115,25 @@ class KaraokeAudioEngine {
 
   private updateLimiterRouting() {
     if (!this.ctx || !this.mixBus || !this.masterLimiter) return;
-    const wantLimiter = this.shouldEngageLimiter();
-    if (wantLimiter === this.limiterEngaged) return;
-    try {
-      this.mixBus.disconnect();
-    } catch {
-      // Ignore if not connected
+    this.limiterEngaged = this.shouldEngageLimiter();
+    if (typeof this.masterLimiter.threshold?.setValueAtTime === 'function') {
+      // Transparently bypass compression when single-stem unity gain is safe, without disconnecting nodes
+      const targetThresh = this.limiterEngaged ? -0.8 : 0.0;
+      this.masterLimiter.threshold.setValueAtTime(targetThresh, this.ctx.currentTime);
     }
-    if (wantLimiter) {
-      this.mixBus.connect(this.masterLimiter);
-    } else {
-      this.mixBus.connect(this.ctx.destination);
+  }
+
+  onError(listener: (message: string) => void): () => void {
+    this.errorListeners.add(listener);
+    return () => {
+      this.errorListeners.delete(listener);
+    };
+  }
+
+  private emitError(message: string) {
+    for (const listener of this.errorListeners) {
+      listener(message);
     }
-    this.limiterEngaged = wantLimiter;
   }
 
   subscribe(listener: TimeListener): () => void {
@@ -153,6 +177,15 @@ class KaraokeAudioEngine {
     }
   }
 
+  private disconnectGain(gain: GainNode | null) {
+    if (!gain) return;
+    try {
+      gain.disconnect();
+    } catch {
+      // Ignore already disconnected
+    }
+  }
+
   private stopSources() {
     if (this.vocalSource) {
       try {
@@ -164,6 +197,9 @@ class KaraokeAudioEngine {
       }
       this.vocalSource = null;
     }
+    this.disconnectGain(this.vocalGain);
+    this.vocalGain = null;
+
     for (const src of this.extraVocalSources.values()) {
       try {
         src.onended = null;
@@ -174,7 +210,11 @@ class KaraokeAudioEngine {
       }
     }
     this.extraVocalSources.clear();
+    for (const g of this.extraVocalGains.values()) {
+      this.disconnectGain(g);
+    }
     this.extraVocalGains.clear();
+
     if (this.instrumentalSource) {
       try {
         this.instrumentalSource.onended = null;
@@ -185,6 +225,9 @@ class KaraokeAudioEngine {
       }
       this.instrumentalSource = null;
     }
+    this.disconnectGain(this.instrumentalGain);
+    this.instrumentalGain = null;
+
     if (this.backingVocalSource) {
       try {
         this.backingVocalSource.onended = null;
@@ -195,6 +238,9 @@ class KaraokeAudioEngine {
       }
       this.backingVocalSource = null;
     }
+    this.disconnectGain(this.backingVocalGain);
+    this.backingVocalGain = null;
+
     if (this.melodyGuideSource) {
       try {
         this.melodyGuideSource.onended = null;
@@ -205,15 +251,22 @@ class KaraokeAudioEngine {
       }
       this.melodyGuideSource = null;
     }
+    this.disconnectGain(this.melodyGuideGain);
+    this.melodyGuideGain = null;
   }
 
   async loadVocalFile(file: File): Promise<DecodedVocalData> {
     this.pause();
     this.anchorOffsetSec = 0;
+    this.vocalLoadToken++;
+    const token = this.vocalLoadToken;
 
     const arrayBuffer = await file.arrayBuffer();
     const ctx = this.ensureContext();
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+    if (token !== this.vocalLoadToken) {
+      throw new Error('Superseded by newer vocal load.');
+    }
     this.vocalBuffer = audioBuffer;
     this.recomputeDurationSec();
     this.emit();
@@ -223,7 +276,7 @@ class KaraokeAudioEngine {
   async decodeVocalTrack(file: File): Promise<{ buffer: AudioBuffer; decoded: DecodedVocalData }> {
     const arrayBuffer = await file.arrayBuffer();
     const ctx = this.ensureContext();
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
     const decoded = this.extractWaveformAndEnvelope(audioBuffer, file.name);
     return { buffer: audioBuffer, decoded };
   }
@@ -231,6 +284,8 @@ class KaraokeAudioEngine {
   private recomputeDurationSec() {
     let maxDur = this.vocalBuffer?.duration ?? 0;
     maxDur = Math.max(maxDur, this.instrumentalBuffer?.duration ?? 0);
+    maxDur = Math.max(maxDur, this.backingVocalBuffer?.duration ?? 0);
+    maxDur = Math.max(maxDur, this.melodyGuideBuffer?.duration ?? 0);
     for (const buf of this.extraVocalBuffers.values()) {
       maxDur = Math.max(maxDur, buf.duration);
     }
@@ -260,6 +315,10 @@ class KaraokeAudioEngine {
     }
   }
 
+  setPrimaryTrackId(trackId: string) {
+    this.primaryTrackId = trackId || 'track-0';
+  }
+
   setVocalMonitorTrack(trackId: string | null) {
     this.vocalMonitorTrackId = trackId;
     this.applyVolumes();
@@ -268,7 +327,9 @@ class KaraokeAudioEngine {
   loadInstrumentalFile(file: File | null) {
     const wasPlaying = this.playing;
     const currentT = this.getCurrentTime();
-    this.pause();
+    if (wasPlaying) {
+      this.pause();
+    }
     this.instLoadToken++;
     const token = this.instLoadToken;
 
@@ -278,6 +339,7 @@ class KaraokeAudioEngine {
       if (this.mixMode !== 'vocal') {
         this.mixMode = 'vocal';
       }
+      this.recomputeDurationSec();
       this.applyVolumes();
       this.emit();
       return;
@@ -287,36 +349,45 @@ class KaraokeAudioEngine {
     const ctx = this.ensureContext();
     void file
       .arrayBuffer()
-      .then((buf) => ctx.decodeAudioData(buf.slice(0)))
+      .then((buf) => ctx.decodeAudioData(buf))
       .then((decoded) => {
         if (token !== this.instLoadToken) return;
         this.instrumentalBuffer = decoded;
-        if (!this.durationSec) {
-          this.durationSec = decoded.duration;
-        }
+        this.recomputeDurationSec();
         this.applyVolumes();
-        if (wasPlaying) {
+        if (wasPlaying && !this.playing) {
           this.anchorOffsetSec = currentT;
           void this.play();
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (token !== this.instLoadToken) return;
         this.hasInstrumental = false;
         this.instrumentalBuffer = null;
+        if (this.mixMode !== 'vocal') {
+          this.mixMode = 'vocal';
+        }
+        this.recomputeDurationSec();
+        this.emitError(
+          `Could not decode instrumental audio: ${err instanceof Error ? err.message : String(err)}`
+        );
+        this.emit();
       });
   }
 
   loadBackingVocalFile(file: File | null) {
     const wasPlaying = this.playing;
     const currentT = this.getCurrentTime();
-    this.pause();
+    if (wasPlaying) {
+      this.pause();
+    }
     this.backingLoadToken++;
     const token = this.backingLoadToken;
 
     if (!file) {
       this.hasBackingVocal = false;
       this.backingVocalBuffer = null;
+      this.recomputeDurationSec();
       this.applyVolumes();
       this.emit();
       return;
@@ -326,27 +397,35 @@ class KaraokeAudioEngine {
     const ctx = this.ensureContext();
     void file
       .arrayBuffer()
-      .then((buf) => ctx.decodeAudioData(buf.slice(0)))
+      .then((buf) => ctx.decodeAudioData(buf))
       .then((decoded) => {
         if (token !== this.backingLoadToken) return;
         this.backingVocalBuffer = decoded;
+        this.recomputeDurationSec();
         this.applyVolumes();
-        if (wasPlaying) {
+        if (wasPlaying && !this.playing) {
           this.anchorOffsetSec = currentT;
           void this.play();
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (token !== this.backingLoadToken) return;
         this.hasBackingVocal = false;
         this.backingVocalBuffer = null;
+        this.recomputeDurationSec();
+        this.emitError(
+          `Could not decode backing vocals: ${err instanceof Error ? err.message : String(err)}`
+        );
+        this.emit();
       });
   }
 
   loadMelodyGuideFile(file: File | null) {
     const wasPlaying = this.playing;
     const currentT = this.getCurrentTime();
-    this.pause();
+    if (wasPlaying) {
+      this.pause();
+    }
     this.melodyLoadToken++;
     const token = this.melodyLoadToken;
 
@@ -356,6 +435,7 @@ class KaraokeAudioEngine {
       if (this.mixMode === 'melody') {
         this.mixMode = this.hasInstrumental ? 'instrumental' : 'vocal';
       }
+      this.recomputeDurationSec();
       this.applyVolumes();
       this.emit();
       return;
@@ -365,33 +445,42 @@ class KaraokeAudioEngine {
     const ctx = this.ensureContext();
     void file
       .arrayBuffer()
-      .then((buf) => ctx.decodeAudioData(buf.slice(0)))
+      .then((buf) => ctx.decodeAudioData(buf))
       .then((decoded) => {
         if (token !== this.melodyLoadToken) return;
         this.melodyGuideBuffer = decoded;
+        this.recomputeDurationSec();
         this.applyVolumes();
-        if (wasPlaying) {
+        if (wasPlaying && !this.playing) {
           this.anchorOffsetSec = currentT;
           void this.play();
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (token !== this.melodyLoadToken) return;
         this.hasMelodyGuide = false;
         this.melodyGuideBuffer = null;
+        if (this.mixMode === 'melody') {
+          this.mixMode = this.hasInstrumental ? 'instrumental' : 'vocal';
+        }
+        this.recomputeDurationSec();
+        this.emitError(
+          `Could not decode melody guide audio: ${err instanceof Error ? err.message : String(err)}`
+        );
+        this.emit();
       });
   }
 
   reset() {
     this.pause();
+    this.vocalLoadToken++;
     this.instLoadToken++;
     this.backingLoadToken++;
     this.melodyLoadToken++;
     this.vocalBuffer = null;
     this.extraVocalBuffers.clear();
-    this.extraVocalSources.clear();
-    this.extraVocalGains.clear();
     this.vocalMonitorTrackId = null;
+    this.primaryTrackId = 'track-0';
     this.instrumentalBuffer = null;
     this.backingVocalBuffer = null;
     this.melodyGuideBuffer = null;
@@ -406,6 +495,9 @@ class KaraokeAudioEngine {
     this.anchorOffsetSec = 0;
     this.durationSec = 0;
     this.updateLimiterRouting();
+    if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+      void this.ctx.suspend().catch(() => undefined);
+    }
     this.emit();
   }
 
@@ -456,14 +548,14 @@ class KaraokeAudioEngine {
 
     const monitorId = this.vocalMonitorTrackId;
     // Solo a specific extra vocal stem if requested and present
-    if (monitorId && monitorId !== 'track-0' && this.extraVocalBuffers.has(monitorId)) {
+    if (monitorId && monitorId !== this.primaryTrackId && this.extraVocalBuffers.has(monitorId)) {
       for (const id of this.extraVocalBuffers.keys()) {
         extraVocals.set(id, id === monitorId ? baseVocalGain : 0);
       }
       return { primaryVocal: 0, extraVocals };
     }
 
-    // Solo primary vocal if specifically monitoring track-0 (or a track without its own vocal stem)
+    // Solo primary vocal if specifically monitoring primaryTrackId (or a track without its own vocal stem)
     if (monitorId !== null) {
       for (const id of this.extraVocalBuffers.keys()) {
         extraVocals.set(id, 0);
@@ -481,24 +573,25 @@ class KaraokeAudioEngine {
     return { primaryVocal: this.vocalBuffer ? scaled : 0, extraVocals };
   }
 
+  private setGainSmooth(gainNode: GainNode | null, value: number) {
+    if (!gainNode) return;
+    if (this.ctx && typeof gainNode.gain.setTargetAtTime === 'function') {
+      gainNode.gain.setTargetAtTime(value, this.ctx.currentTime, 0.005);
+    } else {
+      gainNode.gain.value = value;
+    }
+  }
+
   private applyVolumes() {
     const { vocal, instrumental, backingVocal, melodyGuide } = this.getGainTargets();
     const { primaryVocal, extraVocals } = this.getVocalChannelGains(vocal);
-    if (this.vocalGain) {
-      this.vocalGain.gain.value = primaryVocal;
-    }
+    this.setGainSmooth(this.vocalGain, primaryVocal);
     for (const [trackId, gNode] of this.extraVocalGains.entries()) {
-      gNode.gain.value = extraVocals.get(trackId) ?? 0;
+      this.setGainSmooth(gNode, extraVocals.get(trackId) ?? 0);
     }
-    if (this.instrumentalGain) {
-      this.instrumentalGain.gain.value = instrumental;
-    }
-    if (this.backingVocalGain) {
-      this.backingVocalGain.gain.value = backingVocal;
-    }
-    if (this.melodyGuideGain) {
-      this.melodyGuideGain.gain.value = melodyGuide;
-    }
+    this.setGainSmooth(this.instrumentalGain, instrumental);
+    this.setGainSmooth(this.backingVocalGain, backingVocal);
+    this.setGainSmooth(this.melodyGuideGain, melodyGuide);
     this.updateLimiterRouting();
   }
 
@@ -568,17 +661,19 @@ class KaraokeAudioEngine {
     if (!this.playing || !this.ctx) {
       return this.anchorOffsetSec;
     }
-    const elapsed = (this.ctx.currentTime - this.anchorCtxTime) * this.playbackRate;
+    const elapsed = Math.max(0, this.ctx.currentTime - this.anchorCtxTime) * this.playbackRate;
     const t = this.anchorOffsetSec + elapsed;
     return this.durationSec > 0 ? Math.min(this.durationSec, Math.max(0, t)) : Math.max(0, t);
   }
 
   async play() {
     if (!this.vocalBuffer && this.extraVocalBuffers.size === 0 && !this.instrumentalBuffer) return;
+    const gen = ++this.playGeneration;
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    if (gen !== this.playGeneration) return;
 
     this.stopSources();
 
@@ -593,76 +688,57 @@ class KaraokeAudioEngine {
     const destinationNode = this.mixBus || ctx.destination;
     const startWhen = ctx.currentTime + 0.005;
 
-    if (this.vocalBuffer && offset < this.vocalBuffer.duration) {
-      const vGain = ctx.createGain();
-      vGain.gain.value = primaryVocal;
-      vGain.connect(destinationNode);
-      this.vocalGain = vGain;
+    const connectStem = (
+      buf: AudioBuffer,
+      targetGain: number
+    ): { gain: GainNode; src: AudioBufferSourceNode } => {
+      const gainNode = ctx.createGain();
+      if (typeof gainNode.gain.setValueAtTime === 'function' && typeof gainNode.gain.linearRampToValueAtTime === 'function') {
+        gainNode.gain.setValueAtTime(0, startWhen);
+        gainNode.gain.linearRampToValueAtTime(targetGain, startWhen + 0.004);
+      } else {
+        gainNode.gain.value = targetGain;
+      }
+      gainNode.connect(destinationNode);
 
-      const vSrc = ctx.createBufferSource();
-      vSrc.buffer = this.vocalBuffer;
-      vSrc.playbackRate.value = this.playbackRate;
-      vSrc.connect(vGain);
-      vSrc.start(startWhen, offset);
-      this.vocalSource = vSrc;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = this.playbackRate;
+      src.connect(gainNode);
+      src.start(startWhen, offset);
+      return { gain: gainNode, src };
+    };
+
+    if (this.vocalBuffer && offset < this.vocalBuffer.duration) {
+      const { gain, src } = connectStem(this.vocalBuffer, primaryVocal);
+      this.vocalGain = gain;
+      this.vocalSource = src;
     }
 
     for (const [trackId, buf] of this.extraVocalBuffers.entries()) {
       if (offset < buf.duration) {
-        const eGain = ctx.createGain();
-        eGain.gain.value = extraVocals.get(trackId) ?? 0;
-        eGain.connect(destinationNode);
-        this.extraVocalGains.set(trackId, eGain);
-
-        const eSrc = ctx.createBufferSource();
-        eSrc.buffer = buf;
-        eSrc.playbackRate.value = this.playbackRate;
-        eSrc.connect(eGain);
-        eSrc.start(startWhen, offset);
-        this.extraVocalSources.set(trackId, eSrc);
+        const { gain, src } = connectStem(buf, extraVocals.get(trackId) ?? 0);
+        this.extraVocalGains.set(trackId, gain);
+        this.extraVocalSources.set(trackId, src);
       }
     }
 
     if (this.instrumentalBuffer && offset < this.instrumentalBuffer.duration) {
-      const iGain = ctx.createGain();
-      iGain.gain.value = instrumental;
-      iGain.connect(destinationNode);
-      this.instrumentalGain = iGain;
-
-      const iSrc = ctx.createBufferSource();
-      iSrc.buffer = this.instrumentalBuffer;
-      iSrc.playbackRate.value = this.playbackRate;
-      iSrc.connect(iGain);
-      iSrc.start(startWhen, offset);
-      this.instrumentalSource = iSrc;
+      const { gain, src } = connectStem(this.instrumentalBuffer, instrumental);
+      this.instrumentalGain = gain;
+      this.instrumentalSource = src;
     }
 
     if (this.backingVocalBuffer && offset < this.backingVocalBuffer.duration) {
-      const bGain = ctx.createGain();
-      bGain.gain.value = backingVocal;
-      bGain.connect(destinationNode);
-      this.backingVocalGain = bGain;
-
-      const bSrc = ctx.createBufferSource();
-      bSrc.buffer = this.backingVocalBuffer;
-      bSrc.playbackRate.value = this.playbackRate;
-      bSrc.connect(bGain);
-      bSrc.start(startWhen, offset);
-      this.backingVocalSource = bSrc;
+      const { gain, src } = connectStem(this.backingVocalBuffer, backingVocal);
+      this.backingVocalGain = gain;
+      this.backingVocalSource = src;
     }
 
     if (this.melodyGuideBuffer && offset < this.melodyGuideBuffer.duration) {
-      const mGain = ctx.createGain();
-      mGain.gain.value = melodyGuide;
-      mGain.connect(destinationNode);
-      this.melodyGuideGain = mGain;
-
-      const mSrc = ctx.createBufferSource();
-      mSrc.buffer = this.melodyGuideBuffer;
-      mSrc.playbackRate.value = this.playbackRate;
-      mSrc.connect(mGain);
-      mSrc.start(startWhen, offset);
-      this.melodyGuideSource = mSrc;
+      const { gain, src } = connectStem(this.melodyGuideBuffer, melodyGuide);
+      this.melodyGuideGain = gain;
+      this.melodyGuideSource = src;
     }
 
     this.anchorCtxTime = startWhen;
@@ -672,6 +748,7 @@ class KaraokeAudioEngine {
   }
 
   pause() {
+    this.playGeneration++;
     if (this.playing) {
       this.anchorOffsetSec = this.getCurrentTime();
     }
@@ -695,12 +772,13 @@ class KaraokeAudioEngine {
     const wasPlaying = this.playing;
     if (wasPlaying) {
       this.stopSources();
-      this.playing = false;
     }
     this.anchorOffsetSec = clamped;
-    this.emit();
+    this.anchorCtxTime = this.ctx?.currentTime ?? 0;
     if (wasPlaying) {
       void this.play();
+    } else {
+      this.emit();
     }
   }
 

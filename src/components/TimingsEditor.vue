@@ -93,6 +93,7 @@ const viewStartSec = ref(0);
 const activeDragInfo = ref<string | null>(null);
 const hoverBoundaryCursor = ref(false);
 let isManualPanning = false;
+let activeDragCleanup: (() => void) | null = null;
 
 interface TimelineItem {
   key: string;
@@ -102,7 +103,6 @@ interface TimelineItem {
   startSec: number;
   endSec: number;
   isSelected: boolean;
-  isPlayingNow: boolean;
 }
 
 const viewSpanSec = computed(() => {
@@ -122,9 +122,8 @@ function clampViewStart(sec: number): number {
   return Math.max(0, Math.min(maxViewStartSec.value, sec));
 }
 
-// Flatten items for current mode & active timing track
+// Flatten items for current mode & active timing track (never depends on 60Hz currentTime)
 const allItems = computed<TimelineItem[]>(() => {
-  const t = project.currentTime;
   const list = activeLines.value;
   if (props.mode === 'line') {
     return list
@@ -136,7 +135,6 @@ const allItems = computed<TimelineItem[]>(() => {
         startSec: line.startSec,
         endSec: line.endSec,
         isSelected: project.selectedLineIndex === lIdx,
-        isPlayingNow: t >= line.startSec && t <= line.endSec,
       }))
       .filter((it) => it.label.trim().length > 0);
   }
@@ -152,12 +150,64 @@ const allItems = computed<TimelineItem[]>(() => {
         startSec: word.startSec,
         endSec: word.endSec,
         isSelected: project.selectedWordId === word.id,
-        isPlayingNow: t >= word.startSec && t <= word.endSec,
       });
     });
   });
   return out;
 });
+
+// O(log N) line lookup for active track + O(words-in-line) active word check at 60Hz
+const playingLineIdx = computed(() => {
+  if (activeTimingTrack.value.id === project.primaryTrack.id) {
+    return project.activeLineIndexAtPlayhead;
+  }
+  const t = project.currentTime;
+  const list = activeLines.value;
+  let lo = 0;
+  let hi = list.length - 1;
+  let candidate = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (list[mid].startSec <= t) {
+      candidate = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (candidate >= 0 && t <= list[candidate].endSec) return candidate;
+  for (let i = Math.max(0, candidate - 1); i >= 0; i--) {
+    if (t >= list[i].startSec && t <= list[i].endSec) return i;
+    if (t - list[i].startSec > 20) break;
+  }
+  return -1;
+});
+
+const playingWordId = computed<string | null>(() => {
+  if (props.mode !== 'word') return null;
+  const t = project.currentTime;
+  const lIdx = playingLineIdx.value;
+  if (lIdx >= 0) {
+    const words = activeLines.value[lIdx]?.words ?? [];
+    for (const w of words) {
+      if (t >= w.startSec && t <= w.endSec) return w.id;
+    }
+  }
+  // Fallback in case word timing slightly overhangs line boundary across visible items
+  for (const it of visibleItems.value) {
+    if (t >= it.startSec && t <= it.endSec) {
+      return activeLines.value[it.lineIdx]?.words[it.wordIdx]?.id ?? null;
+    }
+  }
+  return null;
+});
+
+function isItemPlaying(item: TimelineItem): boolean {
+  const t = project.currentTime;
+  return t >= item.startSec && t <= item.endSec;
+}
+
+const playheadX = computed(() => timeToX(project.currentTime));
 
 // Only render capsules overlapping [viewStartSec, viewEndSec] for 60fps DOM performance
 const visibleItems = computed(() => {
@@ -165,6 +215,13 @@ const visibleItems = computed(() => {
   const right = viewEndSec.value + 2;
   return allItems.value.filter((it) => it.endSec >= left && it.startSec <= right);
 });
+
+const canvasItemsRevision = computed(() =>
+  `${activeLines.value.length}|` +
+  visibleItems.value
+    .map((it) => `${it.key}:${it.startSec.toFixed(3)}:${it.endSec.toFixed(3)}:${it.isSelected ? 1 : 0}`)
+    .join(',')
+);
 
 function timeToX(sec: number): number {
   return (sec - viewStartSec.value) * pixelsPerSec.value;
@@ -209,28 +266,29 @@ watch(
   }
 );
 
-// Auto-follow playhead while audio is playing
+// Auto-follow playhead while audio is playing (viewport pan only; playhead overlay is GPU-accelerated)
 watch(
   () => project.currentTime,
   (t) => {
     if (project.isPlaying && !isManualPanning && !activeDragInfo.value) {
-      const playheadX = timeToX(t);
-      if (playheadX > viewportWidth.value * 0.82 || playheadX < 0) {
+      const px = timeToX(t);
+      if (px > viewportWidth.value * 0.82 || px < 0) {
         viewStartSec.value = clampViewStart(t - viewSpanSec.value * 0.18);
       }
-      // Keep lyric scrollbox following active line
-      const activeIdx = project.activeLineIndexAtPlayhead;
-      if (activeIdx >= 0) {
-        scrollLyricRowIntoView(activeIdx);
-      }
     }
-    drawWaveform();
   }
 );
 
-watch([viewStartSec, pixelsPerSec, viewportWidth, activeLines, activePeaks], () => {
+// Only smooth-scroll the lyric list when the active line actually changes
+watch(playingLineIdx, (activeIdx) => {
+  if (project.isPlaying && !isManualPanning && !activeDragInfo.value && activeIdx >= 0) {
+    scrollLyricRowIntoView(activeIdx);
+  }
+});
+
+watch([viewStartSec, pixelsPerSec, viewportWidth, canvasItemsRevision, activePeaks], () => {
   drawWaveform();
-}, { deep: true });
+});
 
 function scrollLyricRowIntoView(lineIdx: number) {
   if (!lyricScrollRef.value) return;
@@ -293,7 +351,8 @@ function startItemDrag(
     project.selectedWordId = activeLines.value[item.lineIdx]?.words[item.wordIdx]?.id ?? null;
   }
 
-  project.pushUndoSnapshot();
+  activeDragCleanup?.();
+
   const startX = e.clientX;
   const origStart = item.startSec;
   const origEnd = item.endSec;
@@ -306,7 +365,10 @@ function startItemDrag(
 
   const onMove = (ev: PointerEvent) => {
     const dx = ev.clientX - startX;
-    if (Math.abs(dx) > 2) moved = true;
+    if (!moved && Math.abs(dx) > 2) {
+      moved = true;
+      project.pushUndoSnapshot();
+    }
     const dt = dx / pixelsPerSec.value;
 
     let nextS = origStart;
@@ -332,34 +394,54 @@ function startItemDrag(
     }
   };
 
-  const onUp = () => {
+  const cleanup = () => {
     activeDragInfo.value = null;
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    if (activeDragCleanup === cleanup) {
+      activeDragCleanup = null;
+    }
+  };
+
+  const onUp = () => {
+    cleanup();
     if (!moved) {
       // Simple click on capsule seeks to its start!
       project.seekAudio(origStart);
     }
   };
 
+  const onCancel = () => {
+    cleanup();
+  };
+
+  activeDragCleanup = cleanup;
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
 }
 
-// Find if pointer on waveform is hovering near an item's start/end boundary line (±6px)
+// Find if pointer on waveform is hovering near an item's start/end boundary line (±6px), choosing nearest edge
 function findBoundaryHitAtX(localX: number): { item: TimelineItem; edge: 'start' | 'end' } | null {
   const tolerancePx = 6;
+  let bestHit: { item: TimelineItem; edge: 'start' | 'end' } | null = null;
+  let bestDist = Infinity;
   for (const it of visibleItems.value) {
     const sx = timeToX(it.startSec);
-    if (Math.abs(localX - sx) <= tolerancePx) {
-      return { item: it, edge: 'start' };
+    const sDist = Math.abs(localX - sx);
+    if (sDist <= tolerancePx && sDist < bestDist) {
+      bestDist = sDist;
+      bestHit = { item: it, edge: 'start' };
     }
     const ex = timeToX(it.endSec);
-    if (Math.abs(localX - ex) <= tolerancePx) {
-      return { item: it, edge: 'end' };
+    const eDist = Math.abs(localX - ex);
+    if (eDist <= tolerancePx && eDist < bestDist) {
+      bestDist = eDist;
+      bestHit = { item: it, edge: 'end' };
     }
   }
-  return null;
+  return bestHit;
 }
 
 function onCanvasPointerMove(e: PointerEvent) {
@@ -383,6 +465,7 @@ function onCanvasPointerDown(e: PointerEvent) {
 
   // 2. Otherwise click-to-seek OR drag-to-pan the waveform
   e.preventDefault();
+  activeDragCleanup?.();
   isManualPanning = true;
   const downX = e.clientX;
   const initViewStart = viewStartSec.value;
@@ -396,10 +479,18 @@ function onCanvasPointerDown(e: PointerEvent) {
     }
   };
 
-  const onUp = (ev: PointerEvent) => {
+  const cleanup = () => {
     isManualPanning = false;
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    if (activeDragCleanup === cleanup) {
+      activeDragCleanup = null;
+    }
+  };
+
+  const onUp = (ev: PointerEvent) => {
+    cleanup();
     if (!dragged) {
       const clickX = ev.clientX - rect.left;
       const targetSec = Math.max(0, Math.min(project.duration || 0, xToTime(clickX)));
@@ -407,8 +498,14 @@ function onCanvasPointerDown(e: PointerEvent) {
     }
   };
 
+  const onCancel = () => {
+    cleanup();
+  };
+
+  activeDragCleanup = cleanup;
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
 }
 
 function onTimelineWheel(e: WheelEvent) {
@@ -426,6 +523,7 @@ function onTimelineWheel(e: WheelEvent) {
 }
 
 function onMinimapPointerDown(e: PointerEvent) {
+  activeDragCleanup?.();
   const bar = e.currentTarget as HTMLElement;
   const rect = bar.getBoundingClientRect();
   const updateFromEvent = (ev: PointerEvent) => {
@@ -434,12 +532,18 @@ function onMinimapPointerDown(e: PointerEvent) {
     viewStartSec.value = clampViewStart(target - viewSpanSec.value * 0.5);
   };
   updateFromEvent(e);
-  const onUp = () => {
+  const cleanup = () => {
     window.removeEventListener('pointermove', updateFromEvent);
-    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointerup', cleanup);
+    window.removeEventListener('pointercancel', cleanup);
+    if (activeDragCleanup === cleanup) {
+      activeDragCleanup = null;
+    }
   };
+  activeDragCleanup = cleanup;
   window.addEventListener('pointermove', updateFromEvent);
-  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointerup', cleanup);
+  window.addEventListener('pointercancel', cleanup);
 }
 
 // High-DPI Croonify-Style Blue Waveform & Shaded Region Canvas Renderer
@@ -547,17 +651,6 @@ function drawWaveform() {
     ctx.fillText(`${m}:${String(s).padStart(2, '0')}`, tx + 4, h - 4);
   }
 
-  // 6. Red Playhead Vertical Line (Slide 6)
-  const playX = timeToX(project.currentTime);
-  if (playX >= -2 && playX <= w + 2) {
-    ctx.strokeStyle = '#dc2626';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(playX, 0);
-    ctx.lineTo(playX, h);
-    ctx.stroke();
-  }
-
   ctx.restore();
 }
 
@@ -566,16 +659,29 @@ function isFirstLineOfFrame(lineIdx: number): boolean {
   return activeLines.value[lineIdx].frameIndex !== activeLines.value[lineIdx - 1].frameIndex;
 }
 
-// Keyboard Shortcuts (Space = Play/Pause, Cmd+Z = Undo, T = Tap Sync in Line Mode)
+// Keyboard Shortcuts (Space = Play/Pause, Cmd+Z = Undo, Shift+Cmd+Z = Redo, T = Tap Sync in Line Mode)
 function onKeyDown(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
     return;
   }
+  if (document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
+    return;
+  }
 
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    project.undo();
+    if (e.shiftKey) {
+      project.redo();
+    } else {
+      project.undo();
+    }
+    return;
+  }
+
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    project.redo();
     return;
   }
 
@@ -613,6 +719,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  activeDragCleanup?.();
   resizeObserver?.disconnect();
   window.removeEventListener('keydown', onKeyDown);
   audioEngine.setVocalMonitorTrack(null);
@@ -651,13 +758,13 @@ onUnmounted(() => {
           />
           <span
             v-if="tr.isPrimary"
-            class="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200"
+            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200"
           >
             Main
           </span>
           <span
             v-else
-            class="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-200/75 text-slate-700"
+            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200/75 text-slate-700"
           >
             {{ tr.timingMode === 'paired' ? 'Paired' : 'Duet' }}
           </span>
@@ -773,7 +880,7 @@ onUnmounted(() => {
               @click.stop="selectWordFromList(lIdx, wIdx)"
               class="text-[19px] leading-snug px-2 py-0.5 rounded-md transition-colors cursor-pointer"
               :class="
-                (project.currentTime >= word.startSec && project.currentTime <= word.endSec) ||
+                playingWordId === word.id ||
                 project.selectedWordId === word.id
                   ? 'bg-[#3dbeff] text-slate-950 font-semibold'
                   : 'text-slate-900 font-medium hover:bg-slate-100'
@@ -784,19 +891,15 @@ onUnmounted(() => {
           </div>
 
           <!-- Right Subtle Timestamp Jump Button -->
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                @click.stop="focusLineInWaveform(lIdx)"
-                aria-label="Jump waveform to line start"
-                class="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 hover:text-brand-purple hover:bg-purple-50 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
-              >
-                {{ formatClock(line.startSec) }}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>Jump waveform to line start</TooltipContent>
-          </Tooltip>
+          <button
+            type="button"
+            @click.stop="focusLineInWaveform(lIdx)"
+            title="Jump waveform to line start"
+            aria-label="Jump waveform to line start"
+            class="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 hover:text-brand-purple hover:bg-purple-50 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+          >
+            {{ formatClock(line.startSec) }}
+          </button>
         </div>
       </template>
     </div>
@@ -828,7 +931,7 @@ onUnmounted(() => {
           :key="item.key"
           class="absolute top-1 h-8 rounded-full border flex items-center justify-center overflow-hidden shadow-2xs transition-colors group"
           :class="
-            item.isPlayingNow || item.isSelected
+            isItemPlaying(item) || item.isSelected
               ? 'bg-[#3dbeff] border-[#0284c7] text-slate-950 font-semibold z-10'
               : 'bg-[#f4f6f8] hover:bg-[#e8eef5] border-slate-300 text-slate-900 font-medium'
           "
@@ -859,7 +962,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 2. High-DPI Blue Vocal Waveform Canvas -->
+      <!-- 2. High-DPI Blue Vocal Waveform Canvas + GPU Playhead Overlay -->
       <div class="relative w-full rounded-lg overflow-hidden border border-slate-300">
         <canvas
           ref="canvasRef"
@@ -869,6 +972,11 @@ onUnmounted(() => {
           @pointermove="onCanvasPointerMove"
           @pointerdown="onCanvasPointerDown"
         ></canvas>
+        <div
+          v-if="playheadX >= -2 && playheadX <= viewportWidth + 2"
+          class="pointer-events-none absolute top-0 bottom-0 left-0 w-[2px] bg-[#dc2626] will-change-transform"
+          :style="{ transform: `translate3d(${playheadX - 1}px, 0, 0)` }"
+        ></div>
       </div>
 
       <!-- 3. Song Minimap / Horizontal Overview Scrubber -->
