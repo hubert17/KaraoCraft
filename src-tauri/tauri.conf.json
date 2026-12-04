@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "KaraoCraft — macOS Karaoke Studio",
+        "title": "KaraoCraft — Karaoke Studio & Web Host",
         "width": 1280,
         "height": 840,
         "minWidth": 1024,

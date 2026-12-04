@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { useProjectStore, showAboutModalRef } from '../stores/projectStore';
+import { useWebServerStore, showWebServerModalRef } from '../stores/webServerStore';
 import {
   formatShortcut,
   startWindowDrag,
@@ -29,10 +30,13 @@ import {
   Check,
   AlertCircle,
   Info,
+  Globe,
+  Loader2,
   X,
 } from '@lucide/vue';
 
 const project = useProjectStore();
+const webServer = useWebServerStore();
 const loadInputRef = ref<HTMLInputElement | null>(null);
 
 function isInteractiveElement(target: EventTarget | null): boolean {
@@ -42,6 +46,7 @@ function isInteractiveElement(target: EventTarget | null): boolean {
 }
 
 function onTitlebarMouseDown(e: MouseEvent) {
+  if (!project.isDesktopEnv) return;
   if (e.button !== 0 || isInteractiveElement(e.target)) return;
   if (e.detail === 1) {
     startWindowDrag();
@@ -49,6 +54,7 @@ function onTitlebarMouseDown(e: MouseEvent) {
 }
 
 function onTitlebarDoubleClick(e: MouseEvent) {
+  if (!project.isDesktopEnv) return;
   if (isInteractiveElement(e.target)) return;
   e.preventDefault();
   e.stopPropagation();
@@ -118,12 +124,18 @@ onBeforeUnmount(() => {
     @mousedown="onTitlebarMouseDown"
     @dblclick="onTitlebarDoubleClick"
     class="w-full bg-white border-b border-slate-200 select-none shrink-0 relative cursor-default"
-    :class="project.screen === 'setup' ? 'pt-7 pb-3 px-8' : 'pt-6 pb-2.5 px-6'"
+    :class="
+      project.isDesktopEnv
+        ? project.screen === 'setup'
+          ? 'pt-7 pb-3 px-8'
+          : 'pt-6 pb-2.5 px-6'
+        : 'py-3 px-6'
+    "
   >
     <input
       ref="loadInputRef"
       type="file"
-      accept=".json,application/json"
+      accept=".zip,.json,application/zip,application/json"
       class="hidden"
       @change="onProjectFileChange"
     />
@@ -158,14 +170,45 @@ onBeforeUnmount(() => {
           <TooltipTrigger as-child>
             <button
               type="button"
+              :disabled="project.isOpeningProject"
               @click="handleOpenClick"
               aria-label="Open Project"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
             >
-              <FolderOpen class="w-4 h-4" />
+              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
+              <FolderOpen v-else class="w-4 h-4" />
             </button>
           </TooltipTrigger>
-          <TooltipContent>Open Project (.json)</TooltipContent>
+          <TooltipContent>Open Project (.json / .zip)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip v-if="project.isDesktopEnv">
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="showWebServerModalRef = true"
+              aria-label="Web Server & LAN Access"
+              class="relative inline-flex items-center justify-center border rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+              :class="
+                webServer.running
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+              "
+            >
+              <Globe class="w-4 h-4" />
+              <span
+                v-if="webServer.running"
+                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white animate-pulse"
+              ></span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {{
+              webServer.running
+                ? `Web Server Live (:${webServer.port})`
+                : 'Web Server & LAN Access'
+            }}
+          </TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -185,7 +228,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Editor Screen Header: Left Brand on Musical Staff + Song Badge + Actions (Slide 2 style) -->
-    <div v-else class="w-full musical-staff-bg py-1 flex items-center justify-between gap-4 pl-14">
+    <div
+      v-else
+      class="w-full musical-staff-bg py-1 flex items-center justify-between gap-4"
+      :class="project.isDesktopEnv ? 'pl-14' : ''"
+    >
       <div class="flex items-center gap-4">
         <Tooltip>
           <TooltipTrigger as-child>
@@ -233,14 +280,45 @@ onBeforeUnmount(() => {
           <TooltipTrigger as-child>
             <button
               type="button"
+              :disabled="project.isOpeningProject"
               @click="handleOpenClick"
               aria-label="Open Project"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
             >
-              <FolderOpen class="w-4 h-4" />
+              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
+              <FolderOpen v-else class="w-4 h-4" />
             </button>
           </TooltipTrigger>
-          <TooltipContent>Open Project (.json)</TooltipContent>
+          <TooltipContent>Open Project (.json / .zip)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip v-if="project.isDesktopEnv">
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              @click="showWebServerModalRef = true"
+              aria-label="Web Server & LAN Access"
+              class="relative inline-flex items-center justify-center border rounded-lg p-1.5 transition-colors cursor-pointer"
+              :class="
+                webServer.running
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+              "
+            >
+              <Globe class="w-4 h-4" />
+              <span
+                v-if="webServer.running"
+                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white animate-pulse"
+              ></span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {{
+              webServer.running
+                ? `Web Server Live (:${webServer.port})`
+                : 'Web Server & LAN Access'
+            }}
+          </TooltipContent>
         </Tooltip>
 
         <!-- Split Save / Save As Button -->
@@ -259,9 +337,11 @@ onBeforeUnmount(() => {
             </TooltipTrigger>
             <TooltipContent>
               {{
-                project.projectFilePath
-                  ? `Save to ${project.projectFilePath} (${formatShortcut('s')})`
-                  : `Save Project (${formatShortcut('s')})`
+                !project.isDesktopEnv && project.hasBackendEnv
+                  ? 'Save Project (.karaocraft.zip)'
+                  : project.projectFilePath
+                    ? `Save to ${project.projectFilePath} (${formatShortcut('s')})`
+                    : `Save Project (${formatShortcut('s')})`
               }}
             </TooltipContent>
           </Tooltip>
@@ -288,6 +368,7 @@ onBeforeUnmount(() => {
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem
+                v-if="project.isDesktopEnv"
                 @select="handleSaveFolder"
                 class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
               >
@@ -312,6 +393,24 @@ onBeforeUnmount(() => {
           </DropdownMenu>
         </div>
       </div>
+    </div>
+
+    <!-- Project Open / Upload Progress Banner -->
+    <div
+      v-if="project.isOpeningProject"
+      class="mt-2.5 max-w-4xl mx-auto relative overflow-hidden bg-purple-50 border border-purple-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-purple-950 titlebar-no-drag"
+    >
+      <div
+        class="absolute inset-y-0 left-0 bg-brand-purple/15 transition-[width] duration-200 ease-out"
+        :style="{ width: `${Math.max(4, Math.min(100, project.projectOpenProgress))}%` }"
+      ></div>
+      <div class="relative z-10 flex items-center gap-2 font-semibold">
+        <Loader2 class="w-4 h-4 text-brand-purple animate-spin shrink-0" />
+        <span>{{ project.projectOpenMessage || 'Opening project…' }}</span>
+      </div>
+      <span class="relative z-10 font-mono text-xs font-bold text-brand-purple tabular-nums">
+        {{ Math.round(project.projectOpenProgress) }}%
+      </span>
     </div>
 
     <!-- Invalid Project File Error Banner -->

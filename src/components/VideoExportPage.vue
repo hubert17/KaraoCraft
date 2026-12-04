@@ -31,6 +31,7 @@ import {
   X,
   Upload,
   SlidersHorizontal,
+  Download,
 } from '@lucide/vue';
 
 const project = useProjectStore();
@@ -119,16 +120,19 @@ const hasActiveGain = computed(
 );
 
 const offsetOptions = [
-  { value: -2, label: '-2.0s (Earlier)' },
-  { value: -1.5, label: '-1.5s' },
-  { value: -1, label: '-1.0s' },
-  { value: -0.5, label: '-0.5s' },
-  { value: 0, label: '0s (Default)' },
-  { value: 0.5, label: '+0.5s' },
-  { value: 1, label: '+1.0s' },
-  { value: 1.5, label: '+1.5s' },
-  { value: 2, label: '+2.0s (Later)' },
+  { value: -2, label: '-2.0s (Earlier)', shortLabel: '-2.0s' },
+  { value: -1.5, label: '-1.5s', shortLabel: '-1.5s' },
+  { value: -1, label: '-1.0s', shortLabel: '-1.0s' },
+  { value: -0.5, label: '-0.5s', shortLabel: '-0.5s' },
+  { value: 0, label: '0s (Default)', shortLabel: '0s' },
+  { value: 0.5, label: '+0.5s', shortLabel: '+0.5s' },
+  { value: 1, label: '+1.0s', shortLabel: '+1.0s' },
+  { value: 1.5, label: '+1.5s', shortLabel: '+1.5s' },
+  { value: 2, label: '+2.0s (Later)', shortLabel: '+2.0s' },
 ];
+const compactOffsetLabel = computed(
+  () => offsetOptions.find((o) => o.value === project.lyricsOffsetSec)?.shortLabel ?? `${project.lyricsOffsetSec}s`
+);
 const exportAudioChoice = ref<'instrumental' | 'melody' | 'vocal'>(
   project.instrumentalFile
     ? project.melodyGuideFile && project.melodyGuideStyle !== 'none'
@@ -238,9 +242,9 @@ function onBgImageSelect(e: Event) {
                     >
                       <SelectTrigger
                         id="lyrics-offset-select"
-                        class="h-9 w-[145px] rounded-lg border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 hover:border-slate-400 cursor-pointer"
+                        class="h-9 w-[88px] rounded-lg border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 hover:border-slate-400 cursor-pointer"
                       >
-                        <SelectValue />
+                        <SelectValue>{{ compactOffsetLabel }}</SelectValue>
                       </SelectTrigger>
                       <SelectContent class="rounded-xl">
                         <SelectItem
@@ -914,7 +918,11 @@ function onBgImageSelect(e: Event) {
                     }}
                   </SelectItem>
                   <SelectItem value="vocal" class="cursor-pointer">
-                    Vocal Stem ({{ project.vocalFileName || 'Current Track' }})
+                    {{
+                      project.isDesktopEnv
+                        ? `Vocal Stem (${project.vocalFileName || 'Current Track'})`
+                        : 'Vocal Stem'
+                    }}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -963,7 +971,7 @@ function onBgImageSelect(e: Event) {
             </span>
           </button>
 
-          <!-- Render Success Banner -->
+          <!-- Render Success Banner (Desktop) -->
           <div
             v-if="project.lastExportedMp4Path"
             class="bg-emerald-50 border border-emerald-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
@@ -984,6 +992,30 @@ function onBgImageSelect(e: Event) {
             >
               <FolderOpen class="w-4 h-4" />
               <span>Show in Finder</span>
+            </button>
+          </div>
+
+          <!-- Render Success Banner (Web Download) -->
+          <div
+            v-else-if="project.lastExportedMp4DownloadUrl"
+            class="bg-emerald-50 border border-emerald-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div class="flex items-start gap-2.5 min-w-0 flex-1">
+              <CheckCircle2 class="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div class="min-w-0">
+                <div class="font-bold text-base text-emerald-950">Video Ready for Download!</div>
+                <div class="text-sm font-mono text-emerald-800 break-all mt-0.5 select-text">
+                  {{ project.lastExportedMp4FileName }}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              @click="project.downloadLastMp4()"
+              class="inline-flex items-center gap-1.5 bg-brand-purple hover:bg-brand-purpleHover text-white font-semibold text-sm px-4 py-2 rounded-lg transition-colors cursor-pointer"
+            >
+              <Download class="w-4 h-4" />
+              <span>Download MP4</span>
             </button>
           </div>
 

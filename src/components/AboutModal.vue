@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { showAboutModalRef, showFirstRunSetupRef } from '../stores/projectStore';
-import { openExternalUrl } from '@/services/platform';
-import { ExternalLink, Heart, Cpu, Film, Sparkles, Layers, Code2, Download } from '@lucide/vue';
+import { isDesktopHost, openExternalUrl } from '@/services/platform';
+import { ExternalLink, Heart, Cpu, Film, Sparkles, Layers, Code2, Download, Globe } from '@lucide/vue';
 import {
   Dialog,
   DialogContent,
@@ -38,7 +38,7 @@ function openExternal(url: string) {
               </span>
             </div>
             <DialogDescription class="text-sm text-slate-500 mt-1">
-              Studio-Grade macOS Karaoke Video Creator &amp; AI Phonetic Lyrics Aligner
+              macOS Desktop &amp; Self-Hosted Web Karaoke Studio · AI Phonetic Lyrics Aligner
             </DialogDescription>
           </div>
         </div>
@@ -116,11 +116,21 @@ function openExternal(url: string) {
             </div>
 
             <div class="bg-slate-50 border border-slate-200/90 rounded-xl p-3.5 flex items-start gap-3">
+              <Globe class="w-4 h-4 text-brand-purple shrink-0 mt-0.5" />
+              <div>
+                <strong class="text-slate-900">Built-In Web Server &amp; Browser Studio:</strong>
+                <div class="text-slate-600 text-xs mt-0.5 leading-relaxed">
+                  Embedded <strong>Axum</strong> HTTP/SSE server with macOS Menu Bar tray hosting, passcode &amp; magic-link auth, <strong>64 kbps Opus</strong> browser audio preview proxies, chunked uploads, 90-minute idle cache cleanup, and portable <code>.karaocraft.zip</code> project archives over LAN or reverse proxies.
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-slate-50 border border-slate-200/90 rounded-xl p-3.5 flex items-start gap-3">
               <Code2 class="w-4 h-4 text-brand-purple shrink-0 mt-0.5" />
               <div>
                 <strong class="text-slate-900">Application Framework &amp; UI:</strong>
                 <div class="text-slate-600 text-xs mt-0.5 leading-relaxed">
-                  Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>Vue 3</strong>, <strong>Pinia</strong>, <strong>TypeScript</strong>, <strong>Reka UI</strong>, <strong>shadcn-vue</strong>, <strong>Tailwind CSS v4</strong>, and <strong>Lucide Icons</strong> (MIT License).
+                  Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>Axum</strong>, <strong>Vue 3</strong>, <strong>Pinia</strong>, <strong>TypeScript</strong>, <strong>Reka UI</strong>, <strong>shadcn-vue</strong>, <strong>Tailwind CSS v4</strong>, and <strong>Lucide Icons</strong> (MIT License).
                 </div>
               </div>
             </div>
@@ -139,6 +149,7 @@ function openExternal(url: string) {
             github.com/hubert17/KaraoCraft
           </button>
           <button
+            v-if="isDesktopHost()"
             type="button"
             @click="
               showAboutModal = false;
