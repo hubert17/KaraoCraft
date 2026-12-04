@@ -1,0 +1,188 @@
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, Wry};
+
+use crate::web_server;
+use crate::AppState;
+
+const TRAY_ID: &str = "karaocraft-tray";
+const MENU_STATUS_ID: &str = "tray_status";
+const MENU_SHOW_ID: &str = "tray_show";
+const MENU_TOGGLE_SERVER_ID: &str = "tray_toggle_server";
+const MENU_COPY_URL_ID: &str = "tray_copy_url";
+const MENU_QUIT_ID: &str = "tray_quit";
+
+pub(crate) fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn build_tray_menu(app: &AppHandle) -> Result<Menu<Wry>, tauri::Error> {
+    let state = app.state::<AppState>();
+    let status = state.web_host.status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
+
+    let status_label = if status.running {
+        format!(
+            "Web Server: Running (:{})",
+            status.port
+        )
+    } else {
+        "Web Server: Stopped".to_string()
+    };
+
+    let toggle_label = if status.running {
+        "Stop Web Server"
+    } else {
+        "Start Web Server"
+    };
+
+    let status_item = MenuItemBuilder::with_id(MENU_STATUS_ID, status_label)
+        .enabled(false)
+        .build(app)?;
+    let show_item = MenuItemBuilder::with_id(MENU_SHOW_ID, "Show KaraoCraft").build(app)?;
+    let toggle_item = MenuItemBuilder::with_id(MENU_TOGGLE_SERVER_ID, toggle_label).build(app)?;
+    let copy_item = MenuItemBuilder::with_id(MENU_COPY_URL_ID, "Copy Server URL")
+        .enabled(status.running)
+        .build(app)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItemBuilder::with_id(MENU_QUIT_ID, "Quit KaraoCraft").build(app)?;
+
+    MenuBuilder::new(app)
+        .items(&[
+            &status_item,
+            &sep1,
+            &show_item,
+            &toggle_item,
+            &copy_item,
+            &sep2,
+            &quit_item,
+        ])
+        .build()
+}
+
+pub(crate) fn refresh_tray_menu(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let state = app.state::<AppState>();
+        let running = state.web_host.is_running();
+        let tooltip = if running {
+            let status = state
+                .web_host
+                .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
+            format!("KaraoCraft — Web Server Running (:{})", status.port)
+        } else {
+            "KaraoCraft".to_string()
+        };
+        let _ = tray.set_tooltip(Some(&tooltip));
+    }
+}
+
+fn copy_text_to_clipboard(text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+}
+
+pub(crate) fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let app_handle = app.handle();
+    let menu = build_tray_menu(app_handle)?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip("KaraoCraft")
+        .show_menu_on_left_click(true);
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    builder
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            MENU_SHOW_ID => {
+                show_main_window(app);
+            }
+            MENU_TOGGLE_SERVER_ID => {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = app_clone.state::<AppState>();
+                    if state.web_host.is_running() {
+                        let _ = web_server::stop_web_server(app_clone.clone()).await;
+                    } else {
+                        let config = state.web_host.last_config();
+                        let _ = web_server::start_web_server(app_clone.clone(), config).await;
+                    }
+                    refresh_tray_menu(&app_clone);
+                });
+            }
+            MENU_COPY_URL_ID => {
+                let state = app.state::<AppState>();
+                let status = state
+                    .web_host
+                    .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
+                let target = status
+                    .external_url
+                    .filter(|s| !s.trim().is_empty())
+                    .or(status.lan_url)
+                    .or(status.local_url)
+                    .unwrap_or_default();
+                copy_text_to_clipboard(&target);
+            }
+            MENU_QUIT_ID => {
+                let state = app.state::<AppState>();
+                state.is_quitting.store(true, Ordering::SeqCst);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            } else if let TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn minimize_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide()
+            .map_err(|e| format!("Failed to hide window to menu bar: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_minimize_to_tray(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    state.minimize_to_tray.store(enabled, Ordering::SeqCst);
+    web_server::emit_status_event(&app);
+    Ok(enabled)
+}

@@ -1,8 +1,8 @@
 # KaraoCraft 🎤✨
 
-> A desktop-native, studio-grade karaoke video creator and timing editor for **macOS Apple Silicon** built with **Tauri v2**, **Rust**, and **Vue 3**.
+> A desktop-native **macOS Apple Silicon** studio and **self-hosted web app** for creating karaoke videos and syllable-level lyric timings, built with **Tauri v2**, **Rust (Axum)**, and **Vue 3**.
 
-KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired by professional karaoke timing tools and the Croonify workflow, KaraoCraft enables creators to drop full songs or isolated vocal stems, extract clean backing tracks locally, align up to **3 synchronized lyrics tabs** (multilingual, multi-script, or duets) down to the syllable with local AI, polish timings on interactive waveforms, customize visual layouts with a live 4-corner bounding box, and export broadcast-ready 1080p 60fps karaoke videos and `.ass` subtitles.
+KaraoCraft brings modern, local-first karaoke creation to your Mac—and lets you expose the exact same studio to any web browser over your LAN or a reverse proxy (such as `cloudflared`). Inspired by professional karaoke timing tools and the Croonify workflow, KaraoCraft enables creators to drop full songs or isolated vocal stems, extract clean backing tracks locally, align up to **3 synchronized lyrics tabs** (multilingual, multi-script, or duets) down to the syllable with local AI, polish timings on interactive waveforms, customize visual layouts with a live 4-corner bounding box, and export broadcast-ready 1080p 60fps karaoke videos and `.ass` subtitles.
 
 ---
 
@@ -24,9 +24,9 @@ KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired
   * **Duet (`Independent`) mode:** Attach a dedicated vocal stem per tab (with automatic full-song detection and isolated vocal extraction) or time counterpoint parts independently on the shared waveform. Overlapping duet parts automatically render simultaneously in separate slots.
 
 ### 3. Project Workflow & Studio Tabs
-* **Native Project Save & Open (`.karaocraft.json` v3):**
-  * **New / Open / Save / Save As (`⌘S` / `⇧⌘S`):** Start fresh, open existing `.karaocraft.json` / `.json` projects (backward-compatible with `v1`–`v3` schemas), or save in-place without creating duplicate copies.
-  * **Smart Path Linking:** Stores references to your per-tab vocal, instrumental, backing vocal, melody guide, and background image files without copying or moving them.
+* **Project Save & Open (`.karaocraft.json` v3 & `.karaocraft.zip`):**
+  * **Desktop (`.json` / `.zip`):** Open `.karaocraft.json` projects, self-contained `.karaocraft.zip` archives, or save in-place (`⌘S` / `⇧⌘S`) and export project folders without duplicating media.
+  * **Web Browser (`.karaocraft.zip`):** Save and reload self-contained `.karaocraft.zip` bundles (lossless stems, background image, and validated JSON) with live upload/extraction progress.
 * **Options Tab:**
   * **Interactive 4-Corner Bounding Box:** Drag white corner handles directly on the stage preview to resize lyrics margins, line widths, and vertical slot spacing.
   * **Sections vs. Grouped Multi-Track Layout:** Defaults to **Sections** (`Top / Middle / Bottom` zones, capped at max 2 lines per frame with simultaneous sweep & 3-second lookahead replacement) with a one-click **Grouped** toggle.
@@ -40,7 +40,13 @@ KaraoCraft brings modern, local-first karaoke creation to your desktop. Inspired
   * **Automatic `------------ Break ------------` Banners:** Auto-inserted across long instrumental gaps (`>= 8.0s`) with a progressive sweep countdown.
   * **Moderate-Gap Hold & Smooth Fades:** Retains lyric frames for ~2 seconds on moderate pauses and applies `250ms` fade-in / `300ms` fade-out transitions in both live preview and `.ass` / MP4 output.
   * **Intro Musical Staff Branding & Outro Cards:** Auto-scheduled Intro card (starting immediately at frame 0 with glowing `𝄞 KaraoCraft` pentagram branding) and Outro card with a subtle `7s` closing watermark.
-  * **One-Click MP4 & Subtitle Export:** Hardware-accelerated H.264 (`h264_videotoolbox`) MP4 rendering via FFmpeg + `libass` (`720p` / `1080p`), plus multi-track `.ass` and Enhanced `.lrc` export.
+  * **One-Click MP4 & Subtitle Export:** Hardware-accelerated H.264 (`h264_videotoolbox`) MP4 rendering via FFmpeg + `libass` (`720p` / `1080p`), plus multi-track `.ass` and Enhanced `.lrc` export (with direct browser MP4 download in Web mode).
+
+### 4. Built-In Web Server, LAN Access & Browser Studio
+* **Desktop-as-Server (`Axum` HTTP + SSE):** Toggle the embedded web server directly from the KaraoCraft header bar on a fixed configurable port (default `48210`), binding to **Localhost (`127.0.0.1`)** for reverse proxies (`cloudflared`) or **LAN (`0.0.0.0`)** for local Wi-Fi devices—respecting `CF-Connecting-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
+* **Passcode Gate, Magic Links & Activity Logs:** Protects remote access with constant-time `XXXX-XXXX` passcode authentication, brute-force rate limiting, one-click Magic Invite Links, an inline SVG QR code, and a persistent temporary Activity Log (`web-server-activity.log`).
+* **64 kbps Opus Preview Proxy & Chunked Uploads:** Keeps lossless `.flac` masters sandboxed on the host Mac for AI alignment, MP4 baking, and `.karaocraft.zip` saves while streaming lightweight **64 kbps Opus** audio previews to browsers; supports 32 MB chunked uploads (`> 40 MB`) and auto-cleans idle session caches after **90 minutes** of inactivity.
+* **macOS Menu Bar Tray Mode:** Closing the desktop window while the web server is running hides KaraoCraft to the macOS Menu Bar (`Show KaraoCraft`, `Start / Stop Web Server`, `Copy Server URL`, `Quit KaraoCraft`); closing while stopped exits cleanly.
 
 ---
 
@@ -130,25 +136,33 @@ KaraoCraft/
 │   │   ├── BasicsPage.vue          # Multi-lyrics tabs (1–3), Split View & per-tab vocal stems
 │   │   ├── EditorSidebar.vue       # Left navigation bar & project stats
 │   │   ├── FirstRunSetupModal.vue  # One-click FFmpeg, MMS_FA & stem separator installer
-│   │   ├── HeaderBar.vue           # Top bar with save/open actions & project title
+│   │   ├── HeaderBar.vue           # Top bar with save/open, web server toggle & project title
 │   │   ├── KaraokeRenderer.vue     # Live 4:3/16:9 stage with 4-corner box & multi-track sweep
 │   │   ├── OptionsPage.vue         # Visual styling, Sections/Grouped layout & per-track controls
 │   │   ├── ResyncModal.vue         # Word timing redistribution & full re-align dialog
 │   │   ├── SetupScreen.vue         # Initial audio dropzone, stem extraction & lyrics setup
 │   │   ├── TimingsEditor.vue       # Multi-tab line & word timing waveform editor
-│   │   └── VideoExportPage.vue     # Backing mix, gain sliders, MP4 rendering & subtitle export
+│   │   ├── VideoExportPage.vue     # Backing mix, gain sliders, MP4 rendering & subtitle export
+│   │   ├── WebAuthGate.vue         # Browser passcode unlock screen with auto-hyphen formatting
+│   │   └── WebServerModal.vue      # Desktop web host controls, QR/Magic Link & activity log
 │   ├── services/
 │   │   ├── alignmentEngine.ts      # MMS_FA/Whisper DP aligner, CJK tokenizer & paired sync
 │   │   ├── audioClassifier.ts      # Full-mix vs. isolated-vocal DSP & filename classifier
 │   │   ├── audioEngine.ts          # Multi-vocal, instrumental, backing & melody guide mixer
-│   │   └── subtitleExporter.ts     # Multi-track timeline, ASS (\kf tags), LRC & v3 JSON schema
+│   │   ├── platform.ts             # Unified StudioTransport (Desktop IPC vs. Web HTTP/SSE)
+│   │   ├── subtitleExporter.ts     # Multi-track timeline, ASS (\kf tags), LRC & v3 JSON schema
+│   │   └── webBackend.ts           # Chunked upload, Opus proxy fetch, SSE jobs & ZIP sync
 │   └── stores/
-│       └── projectStore.ts         # Central Pinia store for multi-track state, undo & export
+│       ├── projectStore.ts         # Central Pinia store for multi-track state, undo & export
+│       └── webServerStore.ts       # Desktop host state for embedded web server & activity logs
 ├── src-tauri/
 │   └── src/
-│       └── lib.rs                  # Tauri backend: stem separation, MMS_FA/Whisper, DDSP & FFmpeg
+│       ├── lib.rs                  # Shared studio engine + Tauri desktop commands & lifecycle
+│       ├── tray.rs                 # macOS Menu Bar tray integration
+│       └── web_server.rs           # Embedded Axum HTTP/SSE server, auth, Opus proxy & ZIP I/O
 └── tests/
-    └── karaokeEngine.test.ts       # Automated tests for alignment, multi-track ASS & validation
+    ├── karaokeEngine.test.ts       # Automated tests for alignment, multi-track ASS & validation
+    └── webBackend.test.ts          # Automated tests for upload strategy, SSE & passcode format
 ```
 
 ---

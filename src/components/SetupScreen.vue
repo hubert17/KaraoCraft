@@ -35,11 +35,16 @@ onMounted(async () => {
       isDragging.value = false;
       const paths = event.paths;
       if (!paths || paths.length === 0) return;
+      const projectPath = paths.find((p) => /\.(zip|json)$/i.test(p));
+      if (projectPath) {
+        await project.openProjectFromPath(projectPath);
+        return;
+      }
       const audioPath = paths.find((p) => AUDIO_EXT_RE.test(p));
       if (audioPath) {
         await project.loadVocalFromPath(audioPath);
       } else {
-        project.audioError = 'Unsupported file type. Please drop an audio file (.wav, .mp3, .flac, .m4a, etc.) or use Open Project for .json files.';
+        project.audioError = 'Unsupported file type. Please drop an audio file (.wav, .mp3, .flac, .m4a, etc.) or a .zip / .json project file.';
       }
     }
   });
@@ -96,7 +101,8 @@ async function handleDrop(e: DragEvent) {
   if (project.isBusySubmitting) return;
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
-  if (file.name.toLowerCase().endsWith('.json')) {
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.json') || lowerName.endsWith('.zip')) {
     try {
       await project.loadProjectFile(file);
     } catch {

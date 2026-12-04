@@ -1,11 +1,18 @@
 import { defineStore } from 'pinia';
 import { ref, computed, watch, markRaw } from 'vue';
 import {
+  getStudioTransport,
+  hasStudioBackendRef,
+  initPlatformRuntime,
   invokeBackend,
-  isTauriRuntime,
-  listenBackend,
-  type PlatformUnlisten,
+  isDesktopHostRef,
 } from '@/services/platform';
+import {
+  exportWebProjectZip,
+  fetchWebAssetAsFile,
+  importWebProjectZip,
+  type WebZipAssetInput,
+} from '@/services/webBackend';
 import { audioEngine, fileToBase64, type AudioMixMode } from '../services/audioEngine';
 import type { AudioSourceClassification } from '../services/audioClassifier';
 import {
@@ -19,7 +26,6 @@ import {
   type AlignedLyricLine,
   type TrackTimingMode,
   type TrackVisualStyle,
-  type AlignedWordInput,
 } from '../services/alignmentEngine';
 import {
   applyLyricsOffset,
@@ -65,13 +71,6 @@ export type EditorTab = 'basics' | 'options' | 'line-timings' | 'word-timings' |
 export type SeparationQuality = 'fast' | 'max';
 export type MelodyGuideStyle = 'none' | 'flute' | 'synth';
 
-interface GenerateMelodyGuideResponse {
-  filePath: string;
-  fileName: string;
-  style: string;
-  engineUsed: string;
-}
-
 export interface SystemCapabilities {
   ffmpegAvailable: boolean;
   ffmpegPath: string | null;
@@ -81,40 +80,11 @@ export interface SystemCapabilities {
   separatorAvailable: boolean;
 }
 
-interface SeparationProgressEvent {
-  stage: string;
-  percent: number;
-  message: string;
-}
-
-interface SeparateStemsResponse {
-  outputDir: string;
-  vocalPath: string;
-  instrumentalPath: string;
-  backingVocalPath: string | null;
-  modeUsed: string;
-}
-
-interface MmsAlignmentResponse {
-  available: boolean;
-  engine: string | null;
-  words: AlignedWordInput[];
-}
-
-interface RenderMp4Response {
-  outputPath: string;
-  encoderUsed: string;
-}
-
-interface RenderProgressEvent {
-  stage: string;
-  percent: number;
-  message: string;
-}
-
 interface OpenedProjectFile {
   filePath: string;
   content: string;
+  isEphemeral?: boolean;
+  sourceDir?: string | null;
 }
 
 interface LocalFileMeta {
@@ -151,8 +121,10 @@ export const useProjectStore = defineStore('project', () => {
   const showAboutModal = showAboutModalRef;
   const showFirstRunSetupModal = showFirstRunSetupRef;
 
-  // System Capabilities (Tauri backend)
-  const isTauriEnv = ref(isTauriRuntime());
+  // System Capabilities (Desktop Tauri or Embedded Web Server)
+  const isDesktopEnv = isDesktopHostRef;
+  const isTauriEnv = isDesktopHostRef;
+  const hasBackendEnv = hasStudioBackendRef;
   const systemCaps = ref<SystemCapabilities>({
     ffmpegAvailable: false,
     ffmpegPath: null,
@@ -297,6 +269,9 @@ export const useProjectStore = defineStore('project', () => {
   const projectFilePath = ref<string | null>(null);
   const projectSaveStatus = ref<string | null>(null);
   const projectFileError = ref<string | null>(null);
+  const isOpeningProject = ref(false);
+  const projectOpenProgress = ref(0);
+  const projectOpenMessage = ref('');
   let saveStatusTimer: ReturnType<typeof setTimeout> | null = null;
 
   const LAST_AUDIO_DIR_KEY = 'karaocraft:lastAudioDir';
@@ -436,6 +411,8 @@ export const useProjectStore = defineStore('project', () => {
   const renderProgress = ref(0);
   const renderStatusMessage = ref('');
   const lastExportedMp4Path = ref<string | null>(null);
+  const lastExportedMp4DownloadUrl = ref<string | null>(null);
+  const lastExportedMp4FileName = ref<string>('');
   const lastEncoderUsed = ref<string | null>(null);
   const exportError = ref<string | null>(null);
 
@@ -566,19 +543,20 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   async function detectSystemCapabilities(promptIfMissing = false) {
-    isTauriEnv.value = isTauriRuntime();
-    if (!isTauriEnv.value) return;
+    await initPlatformRuntime();
+    if (!hasBackendEnv.value) return;
     try {
-      const caps = await invokeBackend<SystemCapabilities>('check_system_capabilities');
+      const caps = await getStudioTransport().checkCapabilities();
       systemCaps.value = caps;
       if (
         promptIfMissing &&
+        isDesktopEnv.value &&
         (!caps.ffmpegAvailable || !caps.alignerAvailable || !caps.separatorAvailable)
       ) {
         showFirstRunSetupRef.value = true;
       }
     } catch {
-      // Running in browser dev mode
+      // Unauthenticated web gate or static preview mode
     }
   }
 
@@ -933,9 +911,10 @@ export const useProjectStore = defineStore('project', () => {
       return;
     }
 
-    if (!isTauriEnv.value) {
+    if (!hasBackendEnv.value) {
       melodyGuideStyle.value = 'none';
-      melodyGuideError.value = 'DDSP Melody Guide synthesis runs inside the macOS desktop app.';
+      melodyGuideError.value =
+        'DDSP Melody Guide synthesis requires the KaraoCraft desktop app or web server.';
       return;
     }
 
@@ -944,41 +923,29 @@ export const useProjectStore = defineStore('project', () => {
     isGeneratingMelodyGuide.value = true;
 
     try {
-      const ext = vocalFile.value.name.split('.').pop() || 'flac';
-      const directVocalPath = vocalFilePath.value || null;
-      const vocalBase64 = directVocalPath ? '' : await fileToBase64(vocalFile.value);
       const songTitleHint =
         [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') ||
         title.value.trim() ||
         null;
 
-      const res = await invokeBackend<GenerateMelodyGuideResponse>('generate_melody_guide', {
-        request: {
-          vocalPath: directVocalPath,
-          vocalBase64,
-          vocalExt: ext,
-          instrumentalPath: instrumentalFilePath.value || null,
-          style,
-          songTitle: songTitleHint,
-        },
+      const res = await getStudioTransport().generateMelodyGuide({
+        vocalFile: vocalFile.value,
+        vocalPath: vocalFilePath.value || '',
+        instrumentalPath: instrumentalFilePath.value || '',
+        instrumentalFile: instrumentalFile.value,
+        style,
+        songTitle: songTitleHint,
       });
-
-      const meta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
-        filePath: res.filePath,
-        fileName: null,
-        projectDir: null,
-      });
-      const guideFile = await loadBinaryMetaAsFile(meta, 'audio');
 
       melodyGuideCache.set(cacheKey, {
-        file: guideFile,
-        filePath: meta.filePath,
-        fileName: meta.fileName,
+        file: res.file,
+        filePath: res.filePath,
+        fileName: res.fileName,
       });
-      melodyGuideFile.value = guideFile;
-      melodyGuideFileName.value = meta.fileName;
-      melodyGuideFilePath.value = meta.filePath;
-      audioEngine.loadMelodyGuideFile(guideFile);
+      melodyGuideFile.value = res.file;
+      melodyGuideFileName.value = res.fileName;
+      melodyGuideFilePath.value = res.filePath;
+      audioEngine.loadMelodyGuideFile(res.file);
       audioEngine.setMelodyGuideGainDb(melodyGuideGainDb.value);
       if (instrumentalFile.value) {
         setMixMode('melody');
@@ -1360,16 +1327,12 @@ export const useProjectStore = defineStore('project', () => {
     const targetHz = track.rmsHz;
     const targetDur = track.vocalDuration || duration.value;
 
-    if (isTauriEnv.value && systemCaps.value.alignerAvailable && targetVocal) {
+    if (hasBackendEnv.value && systemCaps.value.alignerAvailable && targetVocal) {
       try {
-        const ext = targetVocal.name.split('.').pop() || 'mp3';
-        const directPath = track.vocalFilePath || null;
-        const b64 = directPath ? null : await fileToBase64(targetVocal);
         const lyricWords = parseRawLyrics(track.rawLyrics).flatMap((l) => l.words);
-        const resp = await invokeBackend<MmsAlignmentResponse>('align_lyrics_mms', {
-          audioPath: directPath,
-          audioBase64: b64,
-          audioExt: ext,
+        const resp = await getStudioTransport().alignLyricsMms({
+          vocalFile: targetVocal,
+          vocalPath: track.vocalFilePath || '',
           lyricWords,
         });
         if (resp.available && resp.words.length > 0) {
@@ -1419,7 +1382,7 @@ export const useProjectStore = defineStore('project', () => {
     }, 280);
 
     try {
-      if (isTauriEnv.value && !systemCaps.value.alignerAvailable) {
+      if (hasBackendEnv.value && !systemCaps.value.alignerAvailable) {
         await detectSystemCapabilities();
       }
 
@@ -1494,9 +1457,9 @@ export const useProjectStore = defineStore('project', () => {
     if (!tr.needsStemSeparation) return true;
     if (tr.isPrimary && lastSeparatedKey.value === sourceKey) return true;
 
-    if (!isTauriEnv.value) {
+    if (!hasBackendEnv.value) {
       separationError.value =
-        'Built-in AI stem extraction runs in the macOS desktop app. Continuing with lyrics sync in browser preview mode.';
+        'Built-in AI stem extraction runs in the macOS desktop app or active web host. Continuing with lyrics sync in browser preview mode.';
       return true;
     }
 
@@ -1504,9 +1467,12 @@ export const useProjectStore = defineStore('project', () => {
       await detectSystemCapabilities();
     }
     if (!systemCaps.value.separatorAvailable) {
-      separationError.value =
-        'AI Stem Separator is not installed yet. Click "Download & Install Automatically" in Studio Setup, or click "Skip" next to the vocal file.';
-      showFirstRunSetupRef.value = true;
+      separationError.value = isDesktopEnv.value
+        ? 'AI Stem Separator is not installed yet. Click "Download & Install Automatically" in Studio Setup, or click "Skip" next to the vocal file.'
+        : 'AI Stem Separator is not installed on the host Mac yet. Please run Studio Setup on the host Mac, or click "Skip".';
+      if (isDesktopEnv.value) {
+        showFirstRunSetupRef.value = true;
+      }
       return false;
     }
 
@@ -1515,67 +1481,45 @@ export const useProjectStore = defineStore('project', () => {
     submitProgress.value = 3;
     submitStatusMessage.value = `Extracting vocals (${tr.name})…`;
 
-    let unlistenSep: PlatformUnlisten | null = null;
     try {
-      unlistenSep = await listenBackend<SeparationProgressEvent>('separation-progress', (payload) => {
-        const pct = Math.max(0, Math.min(84, payload.percent));
-        if (pct > submitProgress.value) {
-          submitProgress.value = pct;
-        }
-        if (payload.message) {
-          submitStatusMessage.value = payload.message;
-        }
-      });
-
-      const ext = tr.vocalFile.name.split('.').pop() || 'mp3';
-      const directPath = tr.vocalFilePath || null;
-      const b64 = directPath ? '' : await fileToBase64(tr.vocalFile);
       const songTitleHint =
         [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') ||
         title.value.trim() ||
         null;
 
-      const res = await invokeBackend<SeparateStemsResponse>('separate_audio_stems', {
-        request: {
-          audioPath: directPath,
-          audioBase64: b64,
-          audioExt: ext,
+      const res = await getStudioTransport().separateStems(
+        {
+          audioFile: tr.vocalFile,
+          audioPath: tr.vocalFilePath || '',
           mode: separationQuality.value,
           songTitle: songTitleHint,
         },
-      });
+        (payload) => {
+          const pct = Math.max(0, Math.min(84, payload.percent));
+          if (pct > submitProgress.value) {
+            submitProgress.value = pct;
+          }
+          if (payload.message) {
+            submitStatusMessage.value = payload.message;
+          }
+        }
+      );
 
       submitProgress.value = Math.max(submitProgress.value, 84);
       submitStatusMessage.value = 'Loading stems…';
 
-      const vocalMeta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
-        filePath: res.vocalPath,
-        fileName: null,
-        projectDir: null,
-      });
-      const leadVocalFile = await loadBinaryMetaAsFile(vocalMeta, 'audio');
-
       if (tr.isPrimary) {
-        await selectVocalFile(leadVocalFile, vocalMeta.filePath, { skipClassify: true });
-
-        const instMeta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
-          filePath: res.instrumentalPath,
-          fileName: null,
-          projectDir: null,
-        });
-        const instFileObj = await loadBinaryMetaAsFile(instMeta, 'audio');
-        await selectInstrumentalFile(instFileObj, instMeta.filePath, {
+        await selectVocalFile(res.vocalFile, res.vocalPath || undefined, { skipClassify: true });
+        await selectInstrumentalFile(res.instrumentalFile, res.instrumentalPath || undefined, {
           skipAutoDetectBacking: true,
         });
 
-        if (res.backingVocalPath) {
-          const bvMeta = await invokeBackend<LocalFileMeta>('read_local_audio_file', {
-            filePath: res.backingVocalPath,
-            fileName: null,
-            projectDir: null,
-          });
-          const bvFileObj = await loadBinaryMetaAsFile(bvMeta, 'audio');
-          await selectBackingVocalFile(bvFileObj, bvMeta.filePath, true);
+        if (res.backingVocalFile) {
+          await selectBackingVocalFile(
+            res.backingVocalFile,
+            res.backingVocalPath || undefined,
+            true
+          );
         } else {
           await selectBackingVocalFile(null);
         }
@@ -1583,7 +1527,7 @@ export const useProjectStore = defineStore('project', () => {
         lastSeparatedKey.value = sourceKey;
       } else {
         // Non-primary track: load ONLY its extracted vocal stem without replacing the main instrumental
-        await selectTrackVocalFile(trackIndex, leadVocalFile, vocalMeta.filePath, {
+        await selectTrackVocalFile(trackIndex, res.vocalFile, res.vocalPath || undefined, {
           skipClassify: true,
         });
       }
@@ -1596,7 +1540,6 @@ export const useProjectStore = defineStore('project', () => {
       submitStatusMessage.value = '';
       return false;
     } finally {
-      unlistenSep?.();
       tr.isSeparatingStems = false;
       isSeparatingStems.value = false;
     }
@@ -1969,11 +1912,97 @@ export const useProjectStore = defineStore('project', () => {
     return JSON.stringify(payload, null, 2);
   }
 
+  function triggerUrlDownload(url: string, fileName: string) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function collectWebZipAssets(): WebZipAssetInput[] {
+    const assets: WebZipAssetInput[] = [];
+    const extOf = (f: File, fallback: string) => {
+      const idx = f.name.lastIndexOf('.');
+      return idx >= 0 ? f.name.slice(idx + 1) || fallback : fallback;
+    };
+
+    if (primaryTrack.value.vocalFile) {
+      assets.push({
+        role: 'vocal_main',
+        trackIndex: primaryTrackIndex.value,
+        file: primaryTrack.value.vocalFile,
+        ext: extOf(primaryTrack.value.vocalFile, 'flac'),
+      });
+    }
+    let extraTrackNum = 2;
+    for (let i = 0; i < tracks.value.length; i++) {
+      const tr = tracks.value[i];
+      if (tr.isPrimary || !tr.vocalFile) continue;
+      assets.push({
+        role: `vocal_track${extraTrackNum++}`,
+        trackIndex: i,
+        file: tr.vocalFile,
+        ext: extOf(tr.vocalFile, 'flac'),
+      });
+    }
+    if (instrumentalFile.value) {
+      assets.push({
+        role: 'instrumental',
+        trackIndex: null,
+        file: instrumentalFile.value,
+        ext: extOf(instrumentalFile.value, 'flac'),
+      });
+    }
+    if (backingVocalFile.value) {
+      assets.push({
+        role: 'backing_vocals',
+        trackIndex: null,
+        file: backingVocalFile.value,
+        ext: extOf(backingVocalFile.value, 'flac'),
+      });
+    }
+    if (melodyGuideStyle.value !== 'none' && melodyGuideFile.value) {
+      assets.push({
+        role: `melody_guide_${melodyGuideStyle.value}`,
+        trackIndex: null,
+        file: melodyGuideFile.value,
+        ext: extOf(melodyGuideFile.value, 'flac'),
+      });
+    }
+    if (bgImageFile.value) {
+      assets.push({
+        role: 'background',
+        trackIndex: null,
+        file: bgImageFile.value,
+        ext: extOf(bgImageFile.value, 'png'),
+      });
+    }
+    return assets;
+  }
+
+  async function saveWebProjectArchive() {
+    const safeName = sanitizeFileBase(title.value, 'KaraoCraft_Project');
+    const projectJson = JSON.parse(serializeProjectJson(null)) as Record<string, unknown>;
+    const assets = collectWebZipAssets();
+    projectSaveStatus.value = 'Packing ZIP…';
+    try {
+      const res = await exportWebProjectZip(safeName, projectJson, assets);
+      triggerUrlDownload(res.downloadUrl, res.fileName);
+      showSaveConfirmation('Saved');
+    } catch (err) {
+      projectSaveStatus.value = null;
+      projectFileError.value = err instanceof Error ? err.message : String(err);
+    }
+  }
+
   async function saveProjectFile() {
     projectFileError.value = null;
     const content = serializeProjectJson(projectFilePath.value);
 
-    if (isTauriEnv.value) {
+    if (isDesktopEnv.value) {
       if (projectFilePath.value) {
         try {
           const savedPath = await invokeBackend<string>('write_project_file', {
@@ -1993,6 +2022,11 @@ export const useProjectStore = defineStore('project', () => {
       return;
     }
 
+    if (hasBackendEnv.value) {
+      await saveWebProjectArchive();
+      return;
+    }
+
     const safeName = sanitizeFileBase(title.value, 'KaraoCraft_Project');
     triggerBrowserDownload(`${safeName}.karaocraft.json`, content, 'application/json;charset=utf-8');
     showSaveConfirmation('Saved');
@@ -2004,7 +2038,7 @@ export const useProjectStore = defineStore('project', () => {
     const safeName = sanitizeFileBase(title.value, 'KaraoCraft_Project');
     const defaultName = `${safeName}.karaocraft.json`;
 
-    if (isTauriEnv.value) {
+    if (isDesktopEnv.value) {
       try {
         const chosenPath = await invokeBackend<string | null>('save_project_dialog', {
           defaultName,
@@ -2020,6 +2054,11 @@ export const useProjectStore = defineStore('project', () => {
       } catch (err) {
         projectFileError.value = err instanceof Error ? err.message : String(err);
       }
+      return;
+    }
+
+    if (hasBackendEnv.value) {
+      await saveWebProjectArchive();
       return;
     }
 
@@ -2185,7 +2224,11 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
-  async function applyValidatedProjectJson(rawText: string, sourceFilePath?: string) {
+  async function applyValidatedProjectJson(
+    rawText: string,
+    sourceFilePath?: string,
+    opts?: { ephemeralSource?: boolean; sourceDir?: string | null }
+  ) {
     projectFileError.value = null;
     const data = parseAndValidateProjectJson(rawText);
 
@@ -2304,7 +2347,12 @@ export const useProjectStore = defineStore('project', () => {
     bgImageFileName.value = typeof data.bgImageFileName === 'string' ? data.bgImageFileName : '';
     bgImageFilePath.value = typeof data.bgImageFilePath === 'string' ? data.bgImageFilePath : '';
 
-    if (sourceFilePath) {
+    if (opts?.ephemeralSource) {
+      projectFilePath.value = null;
+      if (opts.sourceDir) {
+        rememberProjectPath(`${opts.sourceDir}/placeholder`);
+      }
+    } else if (sourceFilePath) {
       projectFilePath.value = sourceFilePath;
       rememberProjectPath(sourceFilePath);
     }
@@ -2444,20 +2492,63 @@ export const useProjectStore = defineStore('project', () => {
 
   async function openProjectFromDialog() {
     projectFileError.value = null;
-    if (!isTauriEnv.value) return false;
+    if (!isDesktopEnv.value) return false;
+    isOpeningProject.value = true;
+    projectOpenProgress.value = 25;
+    projectOpenMessage.value = 'Opening project…';
     try {
       const opened = await invokeBackend<OpenedProjectFile | null>('open_project_dialog', {
         initialDir: projectFilePath.value || lastProjectDir.value || null,
       });
       if (!opened) return true; // User cancelled dialog
-      await applyValidatedProjectJson(opened.content, opened.filePath);
+      projectOpenProgress.value = 70;
+      projectOpenMessage.value = opened.isEphemeral
+        ? 'Validating extracted project & loading assets…'
+        : 'Loading project assets…';
+      await applyValidatedProjectJson(opened.content, opened.filePath, {
+        ephemeralSource: Boolean(opened.isEphemeral),
+        sourceDir: opened.sourceDir,
+      });
+      projectOpenProgress.value = 100;
       return true;
     } catch (err) {
       projectFileError.value =
         err instanceof Error
           ? err.message
-          : 'Invalid KaraoCraft project file: this JSON file is not a valid KaraoCraft project.';
+          : 'Invalid KaraoCraft project file: this file is not a valid KaraoCraft project.';
       return true;
+    } finally {
+      isOpeningProject.value = false;
+      projectOpenProgress.value = 0;
+      projectOpenMessage.value = '';
+    }
+  }
+
+  async function openProjectFromPath(filePath: string) {
+    projectFileError.value = null;
+    if (!isDesktopEnv.value) return;
+    const isZip = filePath.trim().toLowerCase().endsWith('.zip');
+    isOpeningProject.value = true;
+    projectOpenProgress.value = 25;
+    projectOpenMessage.value = isZip ? 'Extracting project ZIP…' : 'Opening project…';
+    try {
+      const opened = await invokeBackend<OpenedProjectFile>('open_project_path', { filePath });
+      projectOpenProgress.value = 70;
+      projectOpenMessage.value = 'Validating project & loading assets…';
+      await applyValidatedProjectJson(opened.content, opened.filePath, {
+        ephemeralSource: Boolean(opened.isEphemeral),
+        sourceDir: opened.sourceDir,
+      });
+      projectOpenProgress.value = 100;
+    } catch (err) {
+      projectFileError.value =
+        err instanceof Error
+          ? err.message
+          : 'Invalid KaraoCraft project file: this file is not a valid KaraoCraft project.';
+    } finally {
+      isOpeningProject.value = false;
+      projectOpenProgress.value = 0;
+      projectOpenMessage.value = '';
     }
   }
 
@@ -2518,6 +2609,8 @@ export const useProjectStore = defineStore('project', () => {
     submitStatusMessage.value = '';
     lastSeparatedKey.value = '';
     lastExportedMp4Path.value = null;
+    lastExportedMp4DownloadUrl.value = null;
+    lastExportedMp4FileName.value = '';
     lastEncoderUsed.value = null;
     exportError.value = null;
     screen.value = 'setup';
@@ -2527,8 +2620,77 @@ export const useProjectStore = defineStore('project', () => {
   async function loadProjectFile(file: File) {
     projectFileError.value = null;
     try {
-      if (!file.name.toLowerCase().endsWith('.json')) {
-        throw new Error('Only .json KaraoCraft project files can be opened.');
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.zip')) {
+        if (!hasBackendEnv.value || isDesktopEnv.value) {
+          throw new Error(
+            isDesktopEnv.value
+              ? 'Use the Open button or drag the .zip file directly onto the window to extract and open it.'
+              : 'Opening .zip project archives requires an active KaraoCraft web host.'
+          );
+        }
+        isOpeningProject.value = true;
+        projectOpenProgress.value = 2;
+        projectOpenMessage.value = 'Uploading project ZIP…';
+        try {
+          const imported = await importWebProjectZip(file, (uploadPct) => {
+            projectOpenProgress.value = Math.max(2, Math.round(uploadPct * 0.72));
+            projectOpenMessage.value =
+              uploadPct < 100
+                ? `Uploading project ZIP (${uploadPct}%)…`
+                : 'Extracting & validating project…';
+          });
+          projectOpenProgress.value = 76;
+          projectOpenMessage.value = 'Validating project & loading stems…';
+          await applyValidatedProjectJson(imported.projectJsonText);
+
+          const totalAssets = imported.assets.length;
+          let loadedAssets = 0;
+          await Promise.allSettled(
+            imported.assets.map(async (asset) => {
+              const isImage = asset.role === 'background';
+              const fileObj = await fetchWebAssetAsFile(asset, { preview: !isImage });
+              if (asset.role === 'vocal_main') {
+                await selectVocalFile(fileObj, undefined, { skipClassify: true });
+                primaryTrack.value.vocalSyncedKey = getTrackVocalKey(primaryTrack.value);
+              } else if (asset.role.startsWith('vocal_track') && asset.trackIndex !== null) {
+                await selectTrackVocalFile(asset.trackIndex, fileObj, undefined, {
+                  skipClassify: true,
+                });
+                const tr = tracks.value[asset.trackIndex];
+                if (tr) tr.vocalSyncedKey = getTrackVocalKey(tr);
+              } else if (asset.role === 'instrumental') {
+                await selectInstrumentalFile(fileObj, undefined, { skipAutoDetectBacking: true });
+              } else if (asset.role === 'backing_vocals') {
+                await selectBackingVocalFile(fileObj, undefined, false);
+              } else if (asset.role.startsWith('melody_guide')) {
+                melodyGuideFile.value = fileObj;
+                melodyGuideFileName.value = asset.fileName;
+                melodyGuideFilePath.value = '';
+                audioEngine.loadMelodyGuideFile(fileObj);
+                audioEngine.setMelodyGuideGainDb(melodyGuideGainDb.value);
+              } else if (asset.role === 'background') {
+                await selectBgImageFile(fileObj);
+              }
+              loadedAssets++;
+              if (totalAssets > 0) {
+                projectOpenProgress.value =
+                  76 + Math.round((loadedAssets / totalAssets) * 24);
+                projectOpenMessage.value = `Loading studio assets (${loadedAssets}/${totalAssets})…`;
+              }
+            })
+          );
+          projectOpenProgress.value = 100;
+          return;
+        } finally {
+          isOpeningProject.value = false;
+          projectOpenProgress.value = 0;
+          projectOpenMessage.value = '';
+        }
+      }
+
+      if (!lower.endsWith('.json')) {
+        throw new Error('Only .zip or .json KaraoCraft project files can be opened.');
       }
       const text = await file.text();
       await applyValidatedProjectJson(text);
@@ -2536,7 +2698,7 @@ export const useProjectStore = defineStore('project', () => {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Invalid KaraoCraft project file: this JSON file is not a valid KaraoCraft project.';
+          : 'Invalid KaraoCraft project file: this file is not a valid KaraoCraft project.';
       projectFileError.value = msg;
       throw new Error(msg);
     }
@@ -2565,8 +2727,9 @@ export const useProjectStore = defineStore('project', () => {
     renderStatusMessage.value = 'Preparing video...';
     exportError.value = null;
     lastExportedMp4Path.value = null;
+    lastExportedMp4DownloadUrl.value = null;
+    lastExportedMp4FileName.value = '';
 
-    let unlistenRender: PlatformUnlisten | null = null;
     try {
       const hasBgImage = Boolean(bgImageFile.value);
       const assContent = generateAssSubtitle({
@@ -2581,91 +2744,71 @@ export const useProjectStore = defineStore('project', () => {
       });
 
       const { width, height } = getResolutionDimensions(options.value.aspectRatio, quality);
-      const ext = sourceFile.name.split('.').pop() || 'mp3';
-      const directAudioPath = useInstrumental
-        ? instrumentalFilePath.value || null
-        : vocalFilePath.value || null;
-      const audioBase64 = directAudioPath ? '' : await fileToBase64(sourceFile);
-
-      const includeBacking = useInstrumental && Boolean(backingVocalFile.value);
-      const directBackingPath = includeBacking ? backingVocalFilePath.value || null : null;
-      const backingVocalBase64 =
-        includeBacking && !directBackingPath && backingVocalFile.value
-          ? await fileToBase64(backingVocalFile.value)
-          : null;
-      const backingVocalExt =
-        includeBacking && backingVocalFile.value
-          ? backingVocalFile.value.name.split('.').pop() || 'flac'
-          : null;
-
-      const directMelodyPath = includeMelody ? melodyGuideFilePath.value || null : null;
-      const melodyGuideBase64 =
-        includeMelody && !directMelodyPath && melodyGuideFile.value
-          ? await fileToBase64(melodyGuideFile.value)
-          : null;
-      const melodyGuideExt =
-        includeMelody && melodyGuideFile.value
-          ? melodyGuideFile.value.name.split('.').pop() || 'flac'
-          : null;
-
-      const directBgPath = bgImageFilePath.value || null;
-      const bgImageBase64 =
-        !directBgPath && bgImageFile.value ? await fileToBase64(bgImageFile.value) : null;
-      const bgImageExt = bgImageFile.value ? bgImageFile.value.name.split('.').pop() || 'png' : null;
-
-      const baseTitle = [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') || 'KaraoCraft';
+      const baseTitle =
+        [artist.value.trim(), title.value.trim()].filter(Boolean).join(' - ') || 'KaraoCraft';
       const outputFilename = `${baseTitle} (Karaoke ${quality}).mp4`;
 
-      if (isTauriEnv.value) {
-        unlistenRender = await listenBackend<RenderProgressEvent>('render-progress', (ev) => {
-          renderProgress.value = Math.max(0, Math.min(100, ev.percent));
-          if (ev.message) {
-            renderStatusMessage.value = ev.message;
-          }
-        });
-        const res = await invokeBackend<RenderMp4Response>('render_karaoke_mp4', {
-          request: {
+      if (hasBackendEnv.value) {
+        const res = await getStudioTransport().renderMp4(
+          {
             assContent,
-            audioPath: directAudioPath,
-            audioBase64,
-            audioExt: ext,
+            audioFile: sourceFile,
+            audioPath: useInstrumental
+              ? instrumentalFilePath.value || ''
+              : vocalFilePath.value || '',
             audioGainDb: useInstrumental ? instrumentalGainDb.value : 0,
-            backingVocalPath: directBackingPath,
-            backingVocalBase64,
-            backingVocalExt,
-            backingVocalGainDb: includeBacking ? backingVocalGainDb.value : 0,
-            melodyGuidePath: directMelodyPath,
-            melodyGuideBase64,
-            melodyGuideExt,
+            backingVocalFile: useInstrumental ? backingVocalFile.value : null,
+            backingVocalPath: useInstrumental ? backingVocalFilePath.value || '' : '',
+            backingVocalGainDb:
+              useInstrumental && backingVocalFile.value ? backingVocalGainDb.value : 0,
+            melodyGuideFile: includeMelody ? melodyGuideFile.value : null,
+            melodyGuidePath: includeMelody ? melodyGuideFilePath.value || '' : '',
             melodyGuideGainDb: includeMelody ? melodyGuideGainDb.value : -3,
             bgColor: options.value.bgColor,
-            bgImagePath: directBgPath,
-            bgImageBase64,
-            bgImageExt,
+            bgImageFile: bgImageFile.value,
+            bgImagePath: bgImageFilePath.value || '',
             width,
             height,
             durationSec: duration.value || 180,
             outputFilename,
           },
-        });
+          (ev) => {
+            renderProgress.value = Math.max(0, Math.min(100, ev.percent));
+            if (ev.message) {
+              renderStatusMessage.value = ev.message;
+            }
+          }
+        );
         lastExportedMp4Path.value = res.outputPath;
+        lastExportedMp4DownloadUrl.value = res.downloadUrl;
+        lastExportedMp4FileName.value = res.fileName;
         lastEncoderUsed.value = res.encoderUsed;
+        if (res.downloadUrl) {
+          triggerUrlDownload(res.downloadUrl, res.fileName);
+        }
       } else {
         exportError.value =
-          'Native MP4 hardware rendering runs inside the Tauri macOS desktop app (`npm run tauri dev`). In browser preview mode, you can download the exact .ASS or .LRC karaoke files right below!';
+          'MP4 rendering requires the KaraoCraft desktop app or an active web host. In static preview mode, you can download the exact .ASS or .LRC karaoke files right below!';
       }
     } catch (err) {
       exportError.value = err instanceof Error ? err.message : String(err);
     } finally {
-      unlistenRender?.();
       isRenderingMp4.value = false;
       renderProgress.value = 0;
       renderStatusMessage.value = '';
     }
   }
 
+  function downloadLastMp4() {
+    if (!lastExportedMp4DownloadUrl.value) return;
+    triggerUrlDownload(
+      lastExportedMp4DownloadUrl.value,
+      lastExportedMp4FileName.value || 'KaraoCraft_Video.mp4'
+    );
+  }
+
   async function revealLastMp4InFinder() {
-    if (!lastExportedMp4Path.value || !isTauriEnv.value) return;
+    if (!lastExportedMp4Path.value || !isDesktopEnv.value) return;
     try {
       await invokeBackend('reveal_in_finder', { path: lastExportedMp4Path.value });
     } catch {
@@ -2679,7 +2822,9 @@ export const useProjectStore = defineStore('project', () => {
     showResyncModal,
     showAboutModal,
     showFirstRunSetupModal,
+    isDesktopEnv,
     isTauriEnv,
+    hasBackendEnv,
     systemCaps,
     vocalFile,
     vocalFileName,
@@ -2718,6 +2863,9 @@ export const useProjectStore = defineStore('project', () => {
     projectFilePath,
     projectSaveStatus,
     projectFileError,
+    isOpeningProject,
+    projectOpenProgress,
+    projectOpenMessage,
     duration,
     waveformPeaks,
     peaksPerSecond,
@@ -2758,6 +2906,8 @@ export const useProjectStore = defineStore('project', () => {
     renderProgress,
     renderStatusMessage,
     lastExportedMp4Path,
+    lastExportedMp4DownloadUrl,
+    lastExportedMp4FileName,
     lastEncoderUsed,
     exportError,
     options,
@@ -2818,9 +2968,11 @@ export const useProjectStore = defineStore('project', () => {
     saveProjectFileAs,
     saveProjectAsFolder,
     openProjectFromDialog,
+    openProjectFromPath,
     loadProjectFile,
     newProject,
     renderMp4Video,
+    downloadLastMp4,
     revealLastMp4InFinder,
   };
 });
