@@ -11,6 +11,8 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 mod tray;
+mod tunnel;
+mod tunnel_config;
 mod web_server;
 
 static PREV_VERTICAL_BOUNDS: Mutex<Option<(i32, u32)>> = Mutex::new(None);
@@ -50,20 +52,95 @@ pub struct AppState {
     pub(crate) active_pids: Mutex<Vec<u32>>,
     pub(crate) setup_in_progress: AtomicBool,
     pub(crate) web_host: Arc<web_server::WebHostState>,
+    pub(crate) tunnel: Arc<tunnel::TunnelManager>,
+    pub(crate) tunnel_config: Mutex<tunnel_config::PersistedTunnelConfig>,
+    pub(crate) secrets: Mutex<tunnel_config::PersistedSecrets>,
     pub(crate) minimize_to_tray: AtomicBool,
     pub(crate) is_quitting: AtomicBool,
 }
 
 impl Default for AppState {
     fn default() -> Self {
+        let tunnel_cfg = tunnel_config::load_tunnel_config();
+        let secrets = tunnel_config::load_secrets();
+        let initial_ext = {
+            let trimmed = tunnel_cfg.public_tunnel_url.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        };
+        let tunnel = Arc::new(tunnel::TunnelManager::new(
+            app_runtime_dir().join("bin"),
+            tunnel_cfg.mode,
+            tunnel_cfg.protocol,
+        ));
         Self {
             cached_runtime: Mutex::new(None),
             active_pids: Mutex::new(Vec::new()),
             setup_in_progress: AtomicBool::new(false),
-            web_host: Arc::new(web_server::WebHostState::new()),
+            web_host: Arc::new(web_server::WebHostState::new_with_external_url(initial_ext)),
+            tunnel,
+            tunnel_config: Mutex::new(tunnel_cfg),
+            secrets: Mutex::new(secrets),
             minimize_to_tray: AtomicBool::new(true),
             is_quitting: AtomicBool::new(false),
         }
+    }
+}
+
+impl AppState {
+    pub(crate) fn effective_tunnel_url(&self) -> Option<String> {
+        let cfg = self
+            .tunnel_config
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let snap = self.tunnel.snapshot();
+        let raw = match cfg.mode {
+            tunnel_config::TunnelMode::QuickTunnel => snap.active_url,
+            tunnel_config::TunnelMode::ManagedToken => {
+                let configured = cfg.public_tunnel_url.trim();
+                if !configured.is_empty() {
+                    Some(configured.to_string())
+                } else {
+                    snap.active_url
+                }
+            }
+            tunnel_config::TunnelMode::External => {
+                let configured = cfg.public_tunnel_url.trim();
+                if !configured.is_empty() {
+                    Some(configured.to_string())
+                } else {
+                    None
+                }
+            }
+        };
+        raw.map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty())
+    }
+
+    pub(crate) fn web_server_status(&self) -> web_server::WebServerStatus {
+        let tunnel_cfg = self
+            .tunnel_config
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let has_tunnel_token = self
+            .secrets
+            .lock()
+            .map(|s| !s.cloudflare_tunnel_token.trim().is_empty())
+            .unwrap_or(false);
+        let tunnel_snap = self.tunnel.snapshot();
+        let effective_url = self.effective_tunnel_url();
+        self.web_host.status_snapshot_with_tunnel(
+            self.minimize_to_tray.load(Ordering::SeqCst),
+            tunnel_snap,
+            &tunnel_cfg,
+            has_tunnel_token,
+            effective_url,
+        )
     }
 }
 
@@ -4150,13 +4227,32 @@ pub fn run() {
             web_server::cleanup_all_web_temp_dirs();
             std::thread::spawn(cleanup_stale_temp_dirs);
             tray::setup_tray(app)?;
+
+            let app_state = app.state::<AppState>();
+            let handle_for_change = app.handle().clone();
+            app_state.tunnel.set_on_change(move || {
+                let h = handle_for_change.clone();
+                tauri::async_runtime::spawn(async move {
+                    web_server::emit_status_event(&h);
+                    tray::refresh_tray_menu(&h);
+                });
+            });
+
+            let handle_for_log = app.handle().clone();
+            app_state.tunnel.set_on_log(move |level, message| {
+                let st = handle_for_log.state::<AppState>();
+                st.web_host
+                    .push_tunnel_log(Some(&handle_for_log), level, message);
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
                 let quitting = state.is_quitting.load(Ordering::SeqCst);
-                let should_hide = !quitting && state.web_host.is_running();
+                let should_hide =
+                    !quitting && (state.web_host.is_running() || state.tunnel.is_active());
                 if should_hide {
                     api.prevent_close();
                     let _ = window.hide();
@@ -4191,6 +4287,11 @@ pub fn run() {
             web_server::regenerate_web_passcode,
             web_server::clear_web_activity_logs,
             web_server::clear_web_cache_now,
+            web_server::update_tunnel_settings,
+            web_server::start_tunnel,
+            web_server::stop_tunnel,
+            web_server::install_or_update_cloudflared,
+            web_server::check_cloudflared_update,
             tray::minimize_to_tray,
             tray::set_minimize_to_tray
         ])
@@ -4204,6 +4305,7 @@ pub fn run() {
                 tray::show_main_window(app_handle);
             }
             RunEvent::Exit => {
+                app_handle.state::<AppState>().tunnel.force_kill_sync();
                 web_server::shutdown_web_server_sync(app_handle);
                 terminate_active_children(app_handle);
             }

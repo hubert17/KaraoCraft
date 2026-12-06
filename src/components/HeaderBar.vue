@@ -197,16 +197,27 @@ onBeforeUnmount(() => {
             >
               <Globe class="w-4 h-4" />
               <span
-                v-if="webServer.running"
-                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white animate-pulse"
+                v-if="webServer.running || webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'"
+                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-white animate-pulse"
+                :class="
+                  webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+                "
               ></span>
             </button>
           </TooltipTrigger>
           <TooltipContent>
             {{
-              webServer.running
-                ? `Web Server Live (:${webServer.port})`
-                : 'Web Server & LAN Access'
+              webServer.tunnel.status === 'connected' && webServer.effectiveTunnelUrl
+                ? `Web Server Live (:${webServer.port}) · Tunnel: ${webServer.effectiveTunnelUrl}`
+                : webServer.tunnel.status === 'downloading'
+                  ? 'Downloading cloudflared...'
+                  : webServer.tunnel.status === 'starting'
+                    ? `Web Server Live (:${webServer.port}) · Connecting Tunnel...`
+                    : webServer.running
+                      ? `Web Server Live (:${webServer.port})`
+                      : 'Web Server & Cloudflare Tunnel'
             }}
           </TooltipContent>
         </Tooltip>
@@ -307,16 +318,27 @@ onBeforeUnmount(() => {
             >
               <Globe class="w-4 h-4" />
               <span
-                v-if="webServer.running"
-                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white animate-pulse"
+                v-if="webServer.running || webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'"
+                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-white animate-pulse"
+                :class="
+                  webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+                "
               ></span>
             </button>
           </TooltipTrigger>
           <TooltipContent>
             {{
-              webServer.running
-                ? `Web Server Live (:${webServer.port})`
-                : 'Web Server & LAN Access'
+              webServer.tunnel.status === 'connected' && webServer.effectiveTunnelUrl
+                ? `Web Server Live (:${webServer.port}) · Tunnel: ${webServer.effectiveTunnelUrl}`
+                : webServer.tunnel.status === 'downloading'
+                  ? 'Downloading cloudflared...'
+                  : webServer.tunnel.status === 'starting'
+                    ? `Web Server Live (:${webServer.port}) · Connecting Tunnel...`
+                    : webServer.running
+                      ? `Web Server Live (:${webServer.port})`
+                      : 'Web Server & Cloudflare Tunnel'
             }}
           </TooltipContent>
         </Tooltip>

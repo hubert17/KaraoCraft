@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { encode as encodeQr } from 'uqr';
 import {
   useWebServerStore,
   showWebServerModalRef,
+  type TunnelMode,
+  type TunnelProtocol,
 } from '@/stores/webServerStore';
 import { openExternalUrl } from '@/services/platform';
+import { extractCloudflareTunnelToken } from '@/utils/tunnelToken';
 import {
   Dialog,
   DialogClose,
@@ -40,6 +43,10 @@ import {
   Wifi,
   Laptop,
   AlertCircle,
+  AlertTriangle,
+  Download,
+  Play,
+  Square,
   FolderOpen,
   X,
 } from '@lucide/vue';
@@ -50,15 +57,227 @@ const activeTab = ref<'server' | 'logs'>('server');
 const showPasscode = ref(true);
 const copiedKey = ref<string | null>(null);
 
+const draftMode = ref<TunnelMode>('external');
+const draftProtocol = ref<TunnelProtocol>('auto');
+const draftAutoStartTunnel = ref(true);
+const draftExternalUrl = ref('');
+const tokenInput = ref('');
+const clearSavedToken = ref(false);
+const showToken = ref(false);
+const tokenExtractedNotice = ref(false);
+const tunnelSavedNotice = ref(false);
+const tunnelLocalError = ref<string | null>(null);
+let tokenExtractedTimer = 0;
+
 onMounted(() => {
   void webServer.init();
 });
 
-watch(showModal, (open) => {
+onBeforeUnmount(() => {
+  clearTimeout(tokenExtractedTimer);
+});
+
+watch(showModal, async (open) => {
   if (open) {
-    void webServer.refreshStatus();
+    tunnelLocalError.value = null;
+    tokenInput.value = '';
+    clearSavedToken.value = false;
+    showToken.value = false;
+    tokenExtractedNotice.value = false;
+    await webServer.refreshStatus();
+    draftMode.value = webServer.tunnelMode;
+    draftProtocol.value = webServer.tunnelProtocol;
+    draftAutoStartTunnel.value = webServer.autoStartTunnel;
+    draftExternalUrl.value = webServer.externalUrl;
+    if (draftMode.value !== 'external') {
+      void webServer.checkCloudflaredUpdate();
+    }
   }
 });
+
+watch(draftMode, (mode) => {
+  if (showModal.value && mode !== 'external') {
+    void webServer.checkCloudflaredUpdate();
+  }
+});
+
+const isTunnelRunningOrBusy = computed(() => {
+  const s = webServer.tunnel.status;
+  return s === 'downloading' || s === 'starting' || s === 'connected';
+});
+
+const tunnelBadge = computed(() => {
+  const t = webServer.tunnel;
+  switch (t.status) {
+    case 'connected': {
+      const parts = ['Connected'];
+      if (t.readyConnections > 0) parts.push(`${t.readyConnections} conns`);
+      if (t.activeProtocol) parts.push(t.activeProtocol);
+      return {
+        label: parts.join(' · '),
+        cls: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+        dot: 'bg-emerald-500',
+      };
+    }
+    case 'downloading':
+      return {
+        label:
+          t.downloadProgressPct !== null
+            ? `Downloading ${t.downloadProgressPct}%...`
+            : 'Downloading cloudflared...',
+        cls: 'border-amber-200 bg-amber-50 text-amber-800',
+        dot: 'bg-amber-500 animate-pulse',
+      };
+    case 'starting':
+      return {
+        label: 'Connecting...',
+        cls: 'border-amber-200 bg-amber-50 text-amber-800',
+        dot: 'bg-amber-500 animate-pulse',
+      };
+    case 'error':
+      return {
+        label: 'Error',
+        cls: 'border-red-200 bg-red-50 text-red-700',
+        dot: 'bg-red-500',
+      };
+    case 'disabled':
+    case 'stopped':
+    default:
+      return {
+        label: 'Stopped',
+        cls: 'border-slate-200 bg-slate-100 text-slate-600',
+        dot: 'bg-slate-400',
+      };
+  }
+});
+
+const binaryLabel = computed(() => {
+  const bin = webServer.tunnel.binary;
+  if (!bin?.installed) {
+    return bin?.latestVersion
+      ? `Not installed (latest v${bin.latestVersion}) — auto-downloads on start`
+      : 'Not installed — auto-downloads on start';
+  }
+  const ver = bin.version ? `v${bin.version}` : 'installed';
+  const src = bin.source === 'system' ? 'system PATH' : 'managed';
+  return `${ver} · ${src}`;
+});
+
+const externalOriginDocker = computed(() => {
+  const p = Number(webServer.port) || 48210;
+  return `http://host.docker.internal:${p}`;
+});
+
+const externalOriginNative = computed(() => {
+  const p = Number(webServer.port) || 48210;
+  return `http://127.0.0.1:${p}`;
+});
+
+const displayedTunnelError = computed(() => {
+  if (tunnelLocalError.value) return tunnelLocalError.value;
+  if (draftMode.value !== 'external' && webServer.tunnel.lastError) {
+    return webServer.tunnel.lastError;
+  }
+  return null;
+});
+
+function markTokenExtracted() {
+  tokenExtractedNotice.value = true;
+  clearTimeout(tokenExtractedTimer);
+  tokenExtractedTimer = window.setTimeout(() => {
+    tokenExtractedNotice.value = false;
+  }, 4000);
+}
+
+function handleTokenPaste(e: ClipboardEvent) {
+  const raw = e.clipboardData?.getData('text');
+  if (!raw) return;
+  const res = extractCloudflareTunnelToken(raw);
+  if (res) {
+    e.preventDefault();
+    tokenInput.value = res.token;
+    clearSavedToken.value = false;
+    if (res.extractedFromCommand) {
+      markTokenExtracted();
+    } else {
+      tokenExtractedNotice.value = false;
+    }
+  }
+}
+
+function handleTokenInput() {
+  clearSavedToken.value = false;
+  if (/\s/.test(tokenInput.value)) {
+    const res = extractCloudflareTunnelToken(tokenInput.value);
+    if (res && res.extractedFromCommand) {
+      tokenInput.value = res.token;
+      markTokenExtracted();
+      return;
+    }
+  }
+  tokenExtractedNotice.value = false;
+}
+
+function clearTokenField() {
+  tokenInput.value = '';
+  clearSavedToken.value = true;
+  tokenExtractedNotice.value = false;
+}
+
+function useDetectedUrl(url: string) {
+  draftExternalUrl.value = url;
+}
+
+async function applyTunnelSettings(): Promise<boolean> {
+  tunnelLocalError.value = null;
+  const ok = await webServer.updateTunnelSettings({
+    mode: draftMode.value,
+    protocol: draftProtocol.value,
+    autoStartTunnel: draftAutoStartTunnel.value,
+    publicTunnelUrl: draftExternalUrl.value,
+    tunnelToken: tokenInput.value.trim() ? tokenInput.value : undefined,
+    clearTunnelToken: clearSavedToken.value,
+  });
+  if (!ok) {
+    tunnelLocalError.value = webServer.error ?? 'Failed saving tunnel settings.';
+    return false;
+  }
+  tokenInput.value = '';
+  clearSavedToken.value = false;
+  return true;
+}
+
+async function saveTunnelSettings() {
+  const ok = await applyTunnelSettings();
+  if (ok) {
+    tunnelSavedNotice.value = true;
+    window.setTimeout(() => {
+      tunnelSavedNotice.value = false;
+    }, 1800);
+  }
+}
+
+async function toggleTunnel() {
+  tunnelLocalError.value = null;
+  if (isTunnelRunningOrBusy.value) {
+    await webServer.stopTunnel();
+    return;
+  }
+  const saved = await applyTunnelSettings();
+  if (!saved) return;
+  const started = await webServer.startTunnel();
+  if (!started) {
+    tunnelLocalError.value = webServer.error ?? 'Failed starting Cloudflare tunnel.';
+  }
+}
+
+async function handleInstallOrUpdateCloudflared() {
+  tunnelLocalError.value = null;
+  const ok = await webServer.installOrUpdateCloudflared();
+  if (!ok) {
+    tunnelLocalError.value = webServer.error ?? 'Failed downloading cloudflared.';
+  }
+}
 
 const formattedCacheSize = computed(() => {
   const bytes = webServer.cacheBytes;
@@ -69,7 +288,7 @@ const formattedCacheSize = computed(() => {
 });
 
 const preferredShareUrl = computed(() => {
-  const ext = webServer.externalUrl.trim().replace(/\/+$/, '');
+  const ext = (webServer.effectiveTunnelUrl ?? '').trim().replace(/\/+$/, '');
   if (ext) return ext;
   if (webServer.lanUrl) return webServer.lanUrl;
   return webServer.localUrl || '';
@@ -133,6 +352,8 @@ function categoryBadgeClass(cat: string): string {
   switch (cat) {
     case 'auth':
       return 'bg-amber-500/20 text-amber-300 border-amber-400/30';
+    case 'tunnel':
+      return 'bg-orange-500/20 text-orange-300 border-orange-400/30';
     case 'upload':
       return 'bg-sky-500/20 text-sky-300 border-sky-400/30';
     case 'job':
@@ -197,7 +418,7 @@ function categoryBadgeClass(cat: string): string {
             <div>
               <div class="flex items-center gap-2">
                 <DialogTitle class="text-xl font-bold text-slate-900 leading-none">
-                  Web Server &amp; LAN Access
+                  Web Server &amp; Cloudflare Tunnel
                 </DialogTitle>
                 <span
                   class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border"
@@ -326,52 +547,418 @@ function categoryBadgeClass(cat: string): string {
               </div>
 
               <div class="sm:col-span-2">
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Bind Scope</label>
-                <div class="grid grid-cols-2 gap-2">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                  Bind Scope
+                </label>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  :disabled="webServer.running"
+                  @click="webServer.bindMode = 'localhost'; webServer.persistCurrentPrefs()"
+                  class="h-9 rounded-lg border text-xs font-semibold px-3 flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  :class="
+                    webServer.bindMode === 'localhost'
+                      ? 'bg-brand-purple text-white border-brand-purple'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  "
+                >
+                  <Laptop class="w-3.5 h-3.5" />
+                  <span>Localhost (127.0.0.1)</span>
+                </button>
+                <button
+                  type="button"
+                  :disabled="webServer.running"
+                  @click="webServer.bindMode = 'lan'; webServer.persistCurrentPrefs()"
+                  class="h-9 rounded-lg border text-xs font-semibold px-3 flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  :class="
+                    webServer.bindMode === 'lan'
+                      ? 'bg-brand-purple text-white border-brand-purple'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  "
+                >
+                  <Wifi class="w-3.5 h-3.5" />
+                  <span>LAN + External (0.0.0.0)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          </div>
+
+          <!-- Managed Cloudflare Tunnel (3 Modes) -->
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Cloudflare Tunnel (HTTPS)
+                </h4>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                  Run the managed <code class="text-brand-purple font-semibold">cloudflared</code> sidecar inside KaraoCraft or use an external tunnel.
+                </p>
+              </div>
+              <span
+                v-if="draftMode !== 'external'"
+                class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                :class="tunnelBadge.cls"
+              >
+                <span class="h-1.5 w-1.5 rounded-full" :class="tunnelBadge.dot" />
+                <span>{{ tunnelBadge.label }}</span>
+              </span>
+            </div>
+
+            <!-- 3-Mode Segmented Control -->
+            <div class="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+              <button
+                type="button"
+                @click="draftMode = 'managedToken'"
+                class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                :class="
+                  draftMode === 'managedToken'
+                    ? 'bg-white text-brand-purple shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                "
+              >
+                Built-in Token
+              </button>
+              <button
+                type="button"
+                @click="draftMode = 'quickTunnel'"
+                class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                :class="
+                  draftMode === 'quickTunnel'
+                    ? 'bg-white text-brand-purple shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                "
+              >
+                Quick Tunnel
+              </button>
+              <button
+                type="button"
+                @click="draftMode = 'external'"
+                class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+                :class="
+                  draftMode === 'external'
+                    ? 'bg-white text-brand-purple shadow-xs border border-slate-200/80'
+                    : 'text-slate-600 hover:text-slate-900'
+                "
+              >
+                External
+              </button>
+            </div>
+
+            <!-- External Mode -->
+            <template v-if="draftMode === 'external'">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div class="rounded-xl border border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      OrbStack / Docker Origin
+                    </div>
+                    <code class="text-xs font-mono text-sky-700 truncate block">{{ externalOriginDocker }}</code>
+                  </div>
                   <button
                     type="button"
-                    :disabled="webServer.running"
-                    @click="webServer.bindMode = 'localhost'; webServer.persistCurrentPrefs()"
-                    class="h-9 rounded-lg border text-xs font-semibold px-3 flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                    :class="
-                      webServer.bindMode === 'localhost'
-                        ? 'bg-brand-purple text-white border-brand-purple'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                    "
+                    @click="copyText('docker-origin', externalOriginDocker)"
+                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
+                    title="Copy Docker/OrbStack origin"
                   >
-                    <Laptop class="w-3.5 h-3.5" />
-                    <span>Localhost (127.0.0.1)</span>
+                    <Check v-if="copiedKey === 'docker-origin'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Copy v-else class="w-3.5 h-3.5" />
                   </button>
+                </div>
+
+                <div class="rounded-xl border border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      System cloudflared Origin
+                    </div>
+                    <code class="text-xs font-mono text-slate-700 truncate block">{{ externalOriginNative }}</code>
+                  </div>
                   <button
                     type="button"
-                    :disabled="webServer.running"
-                    @click="webServer.bindMode = 'lan'; webServer.persistCurrentPrefs()"
-                    class="h-9 rounded-lg border text-xs font-semibold px-3 flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                    :class="
-                      webServer.bindMode === 'lan'
-                        ? 'bg-brand-purple text-white border-brand-purple'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                    "
+                    @click="copyText('native-origin', externalOriginNative)"
+                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
+                    title="Copy native origin"
                   >
-                    <Wifi class="w-3.5 h-3.5" />
-                    <span>LAN + External (0.0.0.0)</span>
+                    <Check v-if="copiedKey === 'native-origin'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Copy v-else class="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
-            </div>
 
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">
-                External Tunnel URL <span class="font-normal text-slate-400">(optional — double-click to fill default tunnel URL)</span>
-              </label>
-              <input
-                v-model="webServer.externalUrl"
-                type="url"
-                placeholder="https://karaocraft.bernardgabon.com"
-                @dblclick="webServer.externalUrl = 'https://karaocraft.bernardgabon.com'; webServer.persistCurrentPrefs()"
-                @change="webServer.persistCurrentPrefs()"
-                class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-mono text-slate-900 placeholder:text-slate-400"
-              />
+              <div class="flex flex-wrap items-end gap-2">
+                <div class="flex-1 min-w-[220px]">
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">
+                    External Tunnel URL <span class="font-normal text-slate-400">(optional — double-click to fill default)</span>
+                  </label>
+                  <input
+                    v-model="draftExternalUrl"
+                    type="url"
+                    placeholder="https://karaocraft.bernardgabon.com"
+                    @dblclick="draftExternalUrl = 'https://karaocraft.bernardgabon.com'"
+                    class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-mono text-slate-900 placeholder:text-slate-400"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  @click="saveTunnelSettings()"
+                  class="h-9 rounded-lg border-slate-300 bg-white text-xs font-semibold cursor-pointer"
+                >
+                  <Check v-if="tunnelSavedNotice" class="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{{ tunnelSavedNotice ? 'Applied' : 'Apply' }}</span>
+                </Button>
+              </div>
+            </template>
+
+            <!-- Managed Sidecar Modes (Built-in Token or Quick Tunnel) -->
+            <template v-else>
+              <!-- Built-in Token Fields -->
+              <template v-if="draftMode === 'managedToken'">
+                <div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <span class="text-xs font-semibold text-slate-700">
+                      Cloudflare Tunnel Token
+                      <span
+                        v-if="webServer.hasTunnelToken && !clearSavedToken"
+                        class="ml-1 text-emerald-600 font-semibold"
+                      >
+                        (saved)
+                      </span>
+                      <span
+                        v-if="tokenExtractedNotice"
+                        class="ml-1.5 rounded bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800"
+                      >
+                        Token extracted
+                      </span>
+                    </span>
+                    <button
+                      v-if="webServer.hasTunnelToken && !clearSavedToken"
+                      type="button"
+                      class="text-[11px] font-medium text-slate-500 hover:text-red-600 cursor-pointer"
+                      @click="clearTokenField"
+                    >
+                      Clear saved token
+                    </button>
+                  </div>
+                  <div class="relative">
+                    <input
+                      v-model="tokenInput"
+                      :type="showToken ? 'text' : 'password'"
+                      autocomplete="off"
+                      spellcheck="false"
+                      :placeholder="
+                        webServer.hasTunnelToken && !clearSavedToken
+                          ? '•••••••• (saved — paste command or new token to replace)'
+                          : 'Paste any cloudflared command or tunnel token'
+                      "
+                      class="w-full h-9 rounded-lg border border-slate-300 bg-white pl-3 pr-9 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+                      @paste="handleTokenPaste"
+                      @input="handleTokenInput"
+                    />
+                    <button
+                      type="button"
+                      :aria-label="showToken ? 'Hide token' : 'Show token'"
+                      :title="showToken ? 'Hide token' : 'Show token'"
+                      class="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                      @click="showToken = !showToken"
+                    >
+                      <component :is="showToken ? EyeOff : Eye" class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p class="mt-1 text-[11px] text-slate-500">
+                    Paste any Cloudflare Zero Trust command (macOS, Windows, Debian/Red Hat, Docker <code class="text-slate-700">--token</code>) or raw token — stored in <code class="text-slate-700">.secrets.json</code> (0600) and passed via <code class="text-slate-700">TUNNEL_TOKEN</code> env var.
+                  </p>
+                </div>
+
+                <!-- Ingress warning banner -->
+                <div
+                  v-if="webServer.tunnel.ingressWarning"
+                  class="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                >
+                  <AlertTriangle class="mt-0.5 w-4 h-4 shrink-0 text-amber-600" />
+                  <span>{{ webServer.tunnel.ingressWarning }}</span>
+                </div>
+
+                <div>
+                  <div class="flex items-center justify-between gap-2 mb-1">
+                    <span class="text-xs font-semibold text-slate-700">
+                      Public Tunnel URL <span class="font-normal text-slate-400">(optional override)</span>
+                    </span>
+                    <button
+                      v-if="
+                        webServer.tunnel.mode === 'managedToken' &&
+                        webServer.tunnel.activeUrl &&
+                        draftExternalUrl.trim() !== webServer.tunnel.activeUrl
+                      "
+                      type="button"
+                      class="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-100 cursor-pointer"
+                      @click="useDetectedUrl(webServer.tunnel.activeUrl!)"
+                    >
+                      Use detected: {{ webServer.tunnel.activeUrl }}
+                    </button>
+                  </div>
+                  <input
+                    v-model="draftExternalUrl"
+                    type="url"
+                    :placeholder="
+                      webServer.tunnel.mode === 'managedToken' && webServer.tunnel.activeUrl
+                        ? `${webServer.tunnel.activeUrl} (auto-detected)`
+                        : 'https://karaocraft.yourdomain.com (auto-detected on connect)'
+                    "
+                    class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-mono text-slate-900 placeholder:text-slate-400"
+                  />
+                </div>
+              </template>
+
+              <!-- Quick Tunnel Info -->
+              <template v-else>
+                <div class="rounded-xl border border-slate-200 bg-white p-3 text-xs space-y-2">
+                  <p class="text-slate-600">
+                    1-click zero-account instant HTTPS tunnel (<code class="text-sky-700 font-semibold">*.trycloudflare.com</code>). The temporary URL rotates each time the tunnel restarts.
+                  </p>
+                  <div
+                    v-if="webServer.tunnel.mode === 'quickTunnel' && webServer.tunnel.activeUrl"
+                    class="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5"
+                  >
+                    <code class="truncate font-mono text-xs text-emerald-800 select-all">
+                      {{ webServer.tunnel.activeUrl }}
+                    </code>
+                    <button
+                      type="button"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      @click="copyText('quick-tunnel', webServer.tunnel.activeUrl!)"
+                    >
+                      <component :is="copiedKey === 'quick-tunnel' ? Check : Copy" class="w-3 h-3" />
+                      <span>{{ copiedKey === 'quick-tunnel' ? 'Copied' : 'Copy' }}</span>
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- Protocol, Auto-start & Start/Stop Controls -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Transport Protocol</label>
+                  <select
+                    v-model="draftProtocol"
+                    class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                  >
+                    <option value="auto">Auto (QUIC + HTTP/2 fallback)</option>
+                    <option value="http2">HTTP/2 (TCP 443 · strict firewalls)</option>
+                    <option value="quic">QUIC (UDP 7844)</option>
+                  </select>
+                </div>
+
+                <label class="flex items-center gap-2 h-9 text-xs font-medium text-slate-700 cursor-pointer">
+                  <input
+                    v-model="draftAutoStartTunnel"
+                    type="checkbox"
+                    class="rounded border-slate-300 text-brand-purple focus:ring-brand-purple"
+                  />
+                  <span>Auto-start tunnel with server</span>
+                </label>
+              </div>
+
+              <!-- Binary Status + Actions -->
+              <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+                <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span class="font-semibold text-slate-700">cloudflared:</span>
+                  <span class="text-slate-500">{{ binaryLabel }}</span>
+                  <span
+                    v-if="webServer.checkingCloudflaredUpdate"
+                    class="text-[11px] text-slate-400"
+                  >
+                    Checking...
+                  </span>
+                  <span
+                    v-else-if="webServer.tunnel.binary.updateAvailable && webServer.tunnel.binary.latestVersion"
+                    class="rounded bg-amber-100 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                  >
+                    Update v{{ webServer.tunnel.binary.latestVersion }}
+                  </span>
+                  <span
+                    v-else-if="
+                      webServer.tunnel.binary.installed &&
+                      webServer.tunnel.binary.latestVersion &&
+                      !webServer.tunnel.binary.updateAvailable
+                    "
+                    class="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                  >
+                    Up to date
+                  </span>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    :disabled="webServer.isTunnelBusy"
+                    @click="handleInstallOrUpdateCloudflared"
+                    class="h-8 rounded-lg border-slate-300 bg-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Download class="w-3 h-3" />
+                    <span>
+                      {{
+                        webServer.tunnel.binary.updateAvailable && webServer.tunnel.binary.latestVersion
+                          ? `Update v${webServer.tunnel.binary.latestVersion}`
+                          : webServer.tunnel.binary.installed
+                            ? 'Update'
+                            : 'Download'
+                      }}
+                    </span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    :disabled="webServer.isTunnelBusy"
+                    @click="saveTunnelSettings"
+                    class="h-8 rounded-lg border-slate-300 bg-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Check v-if="tunnelSavedNotice" class="w-3 h-3 text-emerald-600" />
+                    <span>{{ tunnelSavedNotice ? 'Saved' : 'Save' }}</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    :disabled="webServer.isTunnelBusy"
+                    @click="toggleTunnel"
+                    class="h-8 rounded-lg text-xs font-bold px-3 cursor-pointer"
+                    :class="
+                      isTunnelRunningOrBusy
+                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    "
+                  >
+                    <Loader2 v-if="webServer.tunnel.status === 'downloading'" class="w-3.5 h-3.5 animate-spin" />
+                    <Square v-else-if="isTunnelRunningOrBusy" class="w-3 h-3" />
+                    <Play v-else class="w-3 h-3" />
+                    <span>
+                      {{
+                        isTunnelRunningOrBusy
+                          ? webServer.tunnel.mode !== draftMode
+                            ? 'Stop Active Tunnel'
+                            : 'Stop Tunnel'
+                          : draftMode === 'quickTunnel'
+                            ? 'Start Quick Tunnel'
+                            : 'Start Tunnel'
+                      }}
+                    </span>
+                  </Button>
+                </div>
+              </div>
+            </template>
+
+            <div
+              v-if="displayedTunnelError"
+              class="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-xs font-medium text-red-800 flex items-center gap-2 select-text"
+            >
+              <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
+              <span>{{ displayedTunnelError }}</span>
             </div>
           </div>
 
@@ -381,6 +968,39 @@ function categoryBadgeClass(cat: string): string {
             class="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-4 items-center"
           >
             <div class="flex-1 min-w-0 w-full space-y-2.5">
+              <div
+                v-if="webServer.effectiveTunnelUrl"
+                class="flex items-center justify-between gap-2 bg-white border border-emerald-300 rounded-xl px-3 py-2"
+              >
+                <div class="min-w-0">
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                    Public Tunnel URL
+                  </div>
+                  <div class="text-xs font-mono text-emerald-900 truncate select-all">
+                    {{ webServer.effectiveTunnelUrl }}
+                  </div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    @click="copyText('tunnel-url', webServer.effectiveTunnelUrl!)"
+                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                    title="Copy Public Tunnel URL"
+                  >
+                    <Check v-if="copiedKey === 'tunnel-url'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Copy v-else class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="openExternalUrl(magicInviteUrl || webServer.effectiveTunnelUrl!)"
+                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                    title="Open Public Tunnel in Browser"
+                  >
+                    <ExternalLink class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
               <div v-if="webServer.localUrl" class="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl px-3 py-2">
                 <div class="min-w-0">
                   <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Local URL (Point cloudflared here)</div>

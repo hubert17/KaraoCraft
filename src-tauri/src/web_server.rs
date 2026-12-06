@@ -26,6 +26,10 @@ use tokio_stream::StreamExt;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::tunnel::TunnelRuntimeSnapshot;
+use crate::tunnel_config::{
+    PersistedTunnelConfig, TunnelMode, TunnelProtocol, save_secrets, save_tunnel_config,
+};
 use crate::{
     get_or_refresh_runtime, has_allowed_extension, infer_audio_mime, infer_image_mime,
     read_image_bytes_for_webview, run_align_lyrics_mms_core, run_generate_melody_guide_core,
@@ -112,6 +116,8 @@ pub struct WebServerStatus {
     pub local_url: Option<String>,
     pub lan_url: Option<String>,
     pub external_url: Option<String>,
+    pub effective_tunnel_url: Option<String>,
+    pub orbstack_origin: String,
     pub require_passcode: bool,
     pub passcode: String,
     pub fast_audio_proxy: bool,
@@ -122,6 +128,9 @@ pub struct WebServerStatus {
     pub cache_bytes: u64,
     pub log_file_path: String,
     pub logs: Vec<WebActivityEvent>,
+    pub tunnel: TunnelRuntimeSnapshot,
+    pub auto_start_tunnel: bool,
+    pub has_tunnel_token: bool,
 }
 
 #[derive(Clone)]
@@ -200,13 +209,17 @@ pub(crate) struct WebHostState {
 }
 
 impl WebHostState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new_with_external_url(external_url: Option<String>) -> Self {
         let loaded = load_recent_logs_from_file(&activity_log_file_path(), MAX_LOG_ENTRIES);
         let next_id = loaded.back().map(|e| e.id + 1).unwrap_or(1);
+        let config = WebServerConfig {
+            external_url,
+            ..WebServerConfig::default()
+        };
         Self {
             inner: Mutex::new(WebRuntimeInner {
                 running: false,
-                config: WebServerConfig::default(),
+                config,
                 passcode: generate_passcode(),
                 bound_port: DEFAULT_WEB_PORT,
                 lan_ip: detect_lan_ipv4(),
@@ -234,7 +247,21 @@ impl WebHostState {
             .unwrap_or_default()
     }
 
-    pub(crate) fn status_snapshot(&self, minimize_to_tray: bool) -> WebServerStatus {
+    pub(crate) fn active_port(&self) -> u16 {
+        self.inner
+            .lock()
+            .map(|g| if g.running { g.bound_port } else { g.config.port })
+            .unwrap_or(DEFAULT_WEB_PORT)
+    }
+
+    pub(crate) fn status_snapshot_with_tunnel(
+        &self,
+        minimize_to_tray: bool,
+        tunnel: TunnelRuntimeSnapshot,
+        tunnel_cfg: &PersistedTunnelConfig,
+        has_tunnel_token: bool,
+        effective_tunnel_url: Option<String>,
+    ) -> WebServerStatus {
         let guard = self.inner.lock().expect("web_host lock");
         let port = if guard.running {
             guard.bound_port
@@ -274,6 +301,8 @@ impl WebHostState {
             local_url,
             lan_url,
             external_url,
+            effective_tunnel_url,
+            orbstack_origin: format!("http://host.docker.internal:{}", port),
             require_passcode: guard.config.require_passcode,
             passcode: guard.passcode.clone(),
             fast_audio_proxy: guard.config.fast_audio_proxy,
@@ -284,7 +313,19 @@ impl WebHostState {
             cache_bytes,
             log_file_path,
             logs,
+            tunnel,
+            auto_start_tunnel: tunnel_cfg.auto_start_tunnel,
+            has_tunnel_token,
         }
+    }
+
+    pub(crate) fn push_tunnel_log(
+        &self,
+        app: Option<&AppHandle>,
+        level: &str,
+        message: impl Into<String>,
+    ) {
+        self.push_log(app, level, "tunnel", "cloudflared", message);
     }
 
     fn push_log(
@@ -743,9 +784,7 @@ fn infer_mime_for_kind(path: &Path, kind: &str) -> String {
 
 pub(crate) fn emit_status_event(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let status = state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
+    let status = state.web_server_status();
     let _ = app.emit("web-server-status", &status);
 }
 
@@ -3086,15 +3125,21 @@ pub async fn get_web_server_status(app: AppHandle) -> Result<WebServerStatus, St
     if let Ok(mut guard) = state.web_host.inner.lock() {
         guard.lan_ip = detect_lan_ipv4();
     }
-    Ok(state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst)))
+    Ok(state.web_server_status())
 }
 
 #[tauri::command]
 pub async fn start_web_server(
     app: AppHandle,
+    config: WebServerConfig,
+) -> Result<WebServerStatus, String> {
+    start_web_server_inner(&app, config, true).await
+}
+
+async fn start_web_server_inner(
+    app: &AppHandle,
     mut config: WebServerConfig,
+    allow_auto_start_tunnel: bool,
 ) -> Result<WebServerStatus, String> {
     if config.port == 0 {
         config.port = DEFAULT_WEB_PORT;
@@ -3140,6 +3185,16 @@ pub async fn start_web_server(
 
     let host_arc = {
         let state = app.state::<AppState>();
+        if let Ok(mut tcfg) = state.tunnel_config.lock() {
+            tcfg.public_tunnel_url = config
+                .external_url
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            save_tunnel_config(&tcfg);
+        }
+
         let mut guard = state
             .web_host
             .inner
@@ -3241,7 +3296,7 @@ pub async fn start_web_server(
     });
 
     host_arc.push_log(
-        Some(&app),
+        Some(app),
         "info",
         "server",
         "host",
@@ -3253,19 +3308,65 @@ pub async fn start_web_server(
             if config.fast_audio_proxy { "on" } else { "off" }
         ),
     );
-    emit_status_event(&app);
-    crate::tray::refresh_tray_menu(&app);
+
+    if allow_auto_start_tunnel {
+        let state = app.state::<AppState>();
+        let (mode, protocol, auto_start_tunnel) = state
+            .tunnel_config
+            .lock()
+            .map(|c| (c.mode, c.protocol, c.auto_start_tunnel))
+            .unwrap_or((TunnelMode::External, TunnelProtocol::Auto, true));
+        if mode != TunnelMode::External && auto_start_tunnel && !state.tunnel.is_active() {
+            let has_bin = state.tunnel.has_binary_installed();
+            let token_opt = if mode == TunnelMode::ManagedToken {
+                state
+                    .secrets
+                    .lock()
+                    .ok()
+                    .map(|s| s.cloudflare_tunnel_token.trim().to_string())
+                    .filter(|t| !t.is_empty())
+            } else {
+                None
+            };
+            if !has_bin {
+                state.web_host.push_tunnel_log(
+                    Some(app),
+                    "info",
+                    "Cloudflare tunnel auto-start skipped: cloudflared is not installed yet. Click Download or Start Tunnel to install it.",
+                );
+            } else if mode == TunnelMode::ManagedToken && token_opt.is_none() {
+                state.web_host.push_tunnel_log(
+                    Some(app),
+                    "warn",
+                    "Cloudflare tunnel auto-start skipped: no Cloudflare Tunnel Token is saved.",
+                );
+            } else if let Err(err) = state
+                .tunnel
+                .start(mode, protocol, bound_port, token_opt)
+                .await
+            {
+                state.web_host.push_tunnel_log(
+                    Some(app),
+                    "warn",
+                    format!("Cloudflare tunnel auto-start failed: {err}"),
+                );
+            }
+        }
+    }
+
+    emit_status_event(app);
+    crate::tray::refresh_tray_menu(app);
 
     let state = app.state::<AppState>();
-    Ok(state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst)))
+    Ok(state.web_server_status())
 }
 
 #[tauri::command]
 pub async fn stop_web_server(app: AppHandle) -> Result<WebServerStatus, String> {
+    let state = app.state::<AppState>();
+    state.tunnel.stop().await;
+
     let cleared = {
-        let state = app.state::<AppState>();
         let mut guard = state
             .web_host
             .inner
@@ -3275,7 +3376,6 @@ pub async fn stop_web_server(app: AppHandle) -> Result<WebServerStatus, String> 
     };
     cleanup_all_web_temp_dirs();
 
-    let state = app.state::<AppState>();
     state.web_host.push_log(
         Some(&app),
         "info",
@@ -3286,9 +3386,7 @@ pub async fn stop_web_server(app: AppHandle) -> Result<WebServerStatus, String> 
     emit_status_event(&app);
     crate::tray::refresh_tray_menu(&app);
 
-    Ok(state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst)))
+    Ok(state.web_server_status())
 }
 
 #[tauri::command]
@@ -3315,9 +3413,7 @@ pub async fn regenerate_web_passcode(app: AppHandle) -> Result<WebServerStatus, 
         "Access passcode regenerated (existing web sessions signed out)",
     );
     emit_status_event(&app);
-    Ok(state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst)))
+    Ok(state.web_server_status())
 }
 
 #[tauri::command]
@@ -3331,9 +3427,7 @@ pub async fn clear_web_activity_logs(app: AppHandle) -> Result<WebServerStatus, 
         let _ = fs::remove_file(&log_path);
     }
     emit_status_event(&app);
-    Ok(state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst)))
+    Ok(state.web_server_status())
 }
 
 #[tauri::command]
@@ -3360,9 +3454,202 @@ pub async fn clear_web_cache_now(app: AppHandle) -> Result<WebServerStatus, Stri
         ),
     );
     emit_status_event(&app);
-    Ok(state
-        .web_host
-        .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst)))
+    Ok(state.web_server_status())
+}
+
+#[tauri::command]
+pub async fn update_tunnel_settings(
+    app: AppHandle,
+    mode: TunnelMode,
+    protocol: TunnelProtocol,
+    auto_start_tunnel: bool,
+    public_tunnel_url: Option<String>,
+    tunnel_token: Option<String>,
+    clear_tunnel_token: Option<bool>,
+) -> Result<WebServerStatus, String> {
+    let state = app.state::<AppState>();
+    let cleared = clear_tunnel_token.unwrap_or(false);
+
+    let normalized_new_token = if !cleared
+        && let Some(raw_tok) = tunnel_token.as_deref()
+        && !raw_tok.trim().is_empty()
+    {
+        Some(crate::tunnel::normalize_tunnel_token(raw_tok)?)
+    } else {
+        None
+    };
+
+    let mut token_changed = false;
+    {
+        let mut sec = state
+            .secrets
+            .lock()
+            .map_err(|_| "Secrets lock poisoned".to_string())?;
+        if cleared {
+            if !sec.cloudflare_tunnel_token.is_empty() {
+                sec.cloudflare_tunnel_token.clear();
+                save_secrets(&sec);
+                token_changed = true;
+            }
+        } else if let Some(tok) = normalized_new_token
+            && sec.cloudflare_tunnel_token != tok
+        {
+            sec.cloudflare_tunnel_token = tok;
+            save_secrets(&sec);
+            token_changed = true;
+        }
+    }
+
+    let (mode_changed, protocol_changed, next_url) = {
+        let mut cfg = state
+            .tunnel_config
+            .lock()
+            .map_err(|_| "Tunnel config lock poisoned".to_string())?;
+        let mode_changed = cfg.mode != mode;
+        let protocol_changed = cfg.protocol != protocol;
+        cfg.mode = mode;
+        cfg.protocol = protocol;
+        cfg.auto_start_tunnel = auto_start_tunnel;
+        if let Some(url) = public_tunnel_url {
+            cfg.public_tunnel_url = url.trim().to_string();
+        }
+        save_tunnel_config(&cfg);
+        let url_opt = {
+            let trimmed = cfg.public_tunnel_url.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        };
+        (mode_changed, protocol_changed, url_opt)
+    };
+
+    if let Ok(mut guard) = state.web_host.inner.lock() {
+        guard.config.external_url = next_url;
+    }
+
+    let active_port = state.web_host.active_port();
+    let was_active = state.tunnel.is_active();
+    if mode == TunnelMode::External {
+        state.tunnel.stop().await;
+        state.tunnel.set_mode_and_protocol(mode, protocol);
+    } else if was_active && (mode_changed || protocol_changed || token_changed) {
+        if cleared && mode == TunnelMode::ManagedToken {
+            state.tunnel.stop().await;
+            state.tunnel.set_mode_and_protocol(mode, protocol);
+        } else {
+            let token = if mode == TunnelMode::ManagedToken {
+                state
+                    .secrets
+                    .lock()
+                    .ok()
+                    .map(|s| s.cloudflare_tunnel_token.clone())
+                    .filter(|t| !t.trim().is_empty())
+            } else {
+                None
+            };
+            if mode == TunnelMode::ManagedToken && token.is_none() {
+                state.tunnel.stop().await;
+                state.tunnel.set_mode_and_protocol(mode, protocol);
+            } else {
+                state
+                    .tunnel
+                    .start(mode, protocol, active_port, token)
+                    .await?;
+            }
+        }
+    } else {
+        state.tunnel.set_mode_and_protocol(mode, protocol);
+    }
+
+    emit_status_event(&app);
+    crate::tray::refresh_tray_menu(&app);
+    Ok(state.web_server_status())
+}
+
+#[tauri::command]
+pub async fn start_tunnel(
+    app: AppHandle,
+    server_config: Option<WebServerConfig>,
+) -> Result<WebServerStatus, String> {
+    let state = app.state::<AppState>();
+    let (mode, protocol) = state
+        .tunnel_config
+        .lock()
+        .map(|c| (c.mode, c.protocol))
+        .unwrap_or((TunnelMode::External, TunnelProtocol::Auto));
+
+    if mode == TunnelMode::External {
+        return Err(
+            "Tunnel mode is set to External. Switch to Built-in Token or Quick Tunnel first."
+                .to_string(),
+        );
+    }
+
+    let token = if mode == TunnelMode::ManagedToken {
+        let tok = state
+            .secrets
+            .lock()
+            .ok()
+            .map(|s| s.cloudflare_tunnel_token.clone())
+            .filter(|t| !t.trim().is_empty());
+        if tok.is_none() {
+            return Err(
+                "Paste a Cloudflare Tunnel Token before starting Built-in Token mode.".to_string(),
+            );
+        }
+        tok
+    } else {
+        None
+    };
+
+    if !state.web_host.is_running() {
+        let cfg = server_config.unwrap_or_else(|| state.web_host.last_config());
+        start_web_server_inner(&app, cfg, false).await?;
+    }
+
+    let active_port = state.web_host.active_port();
+    state
+        .tunnel
+        .start(mode, protocol, active_port, token)
+        .await?;
+
+    emit_status_event(&app);
+    crate::tray::refresh_tray_menu(&app);
+    Ok(state.web_server_status())
+}
+
+#[tauri::command]
+pub async fn stop_tunnel(app: AppHandle) -> Result<WebServerStatus, String> {
+    let state = app.state::<AppState>();
+    state.tunnel.stop().await;
+    emit_status_event(&app);
+    crate::tray::refresh_tray_menu(&app);
+    Ok(state.web_server_status())
+}
+
+#[tauri::command]
+pub async fn install_or_update_cloudflared(app: AppHandle) -> Result<WebServerStatus, String> {
+    let state = app.state::<AppState>();
+    state.tunnel.install_or_update().await?;
+    emit_status_event(&app);
+    crate::tray::refresh_tray_menu(&app);
+    Ok(state.web_server_status())
+}
+
+#[tauri::command]
+pub async fn check_cloudflared_update(
+    app: AppHandle,
+    force: Option<bool>,
+) -> Result<WebServerStatus, String> {
+    let state = app.state::<AppState>();
+    let _ = state
+        .tunnel
+        .check_latest_release(force.unwrap_or(false))
+        .await;
+    emit_status_event(&app);
+    Ok(state.web_server_status())
 }
 
 #[cfg(test)]

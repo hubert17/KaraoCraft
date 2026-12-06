@@ -5,6 +5,7 @@ use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
+use crate::tunnel::TunnelStatus;
 use crate::web_server;
 use crate::AppState;
 
@@ -23,15 +24,25 @@ pub(crate) fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn tunnel_suffix(status: TunnelStatus) -> &'static str {
+    match status {
+        TunnelStatus::Connected => " · Tunnel Live",
+        TunnelStatus::Starting => " · Tunnel Connecting...",
+        TunnelStatus::Downloading => " · Downloading cloudflared...",
+        TunnelStatus::Error => " · Tunnel Error",
+        TunnelStatus::Disabled | TunnelStatus::Stopped => "",
+    }
+}
+
 fn build_tray_menu(app: &AppHandle) -> Result<Menu<Wry>, tauri::Error> {
     let state = app.state::<AppState>();
-    let status = state.web_host.status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
+    let status = state.web_server_status();
 
+    let suffix = tunnel_suffix(status.tunnel.status);
     let status_label = if status.running {
-        format!(
-            "Web Server: Running (:{})",
-            status.port
-        )
+        format!("Web Server: Running (:{}){}", status.port, suffix)
+    } else if !suffix.is_empty() {
+        format!("Web Server: Stopped{}", suffix)
     } else {
         "Web Server: Stopped".to_string()
     };
@@ -42,13 +53,20 @@ fn build_tray_menu(app: &AppHandle) -> Result<Menu<Wry>, tauri::Error> {
         "Start Web Server"
     };
 
+    let has_copyable_url = status
+        .effective_tunnel_url
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
+        || status.lan_url.is_some()
+        || status.local_url.is_some();
+
     let status_item = MenuItemBuilder::with_id(MENU_STATUS_ID, status_label)
         .enabled(false)
         .build(app)?;
     let show_item = MenuItemBuilder::with_id(MENU_SHOW_ID, "Show KaraoCraft").build(app)?;
     let toggle_item = MenuItemBuilder::with_id(MENU_TOGGLE_SERVER_ID, toggle_label).build(app)?;
     let copy_item = MenuItemBuilder::with_id(MENU_COPY_URL_ID, "Copy Server URL")
-        .enabled(status.running)
+        .enabled(has_copyable_url)
         .build(app)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -73,12 +91,12 @@ pub(crate) fn refresh_tray_menu(app: &AppHandle) {
             let _ = tray.set_menu(Some(menu));
         }
         let state = app.state::<AppState>();
-        let running = state.web_host.is_running();
-        let tooltip = if running {
-            let status = state
-                .web_host
-                .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
-            format!("KaraoCraft — Web Server Running (:{})", status.port)
+        let status = state.web_server_status();
+        let suffix = tunnel_suffix(status.tunnel.status);
+        let tooltip = if status.running {
+            format!("KaraoCraft — Web Server Running (:{}){}", status.port, suffix)
+        } else if !suffix.is_empty() {
+            format!("KaraoCraft{}", suffix)
         } else {
             "KaraoCraft".to_string()
         };
@@ -131,11 +149,9 @@ pub(crate) fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Err
             }
             MENU_COPY_URL_ID => {
                 let state = app.state::<AppState>();
-                let status = state
-                    .web_host
-                    .status_snapshot(state.minimize_to_tray.load(Ordering::SeqCst));
+                let status = state.web_server_status();
                 let target = status
-                    .external_url
+                    .effective_tunnel_url
                     .filter(|s| !s.trim().is_empty())
                     .or(status.lan_url)
                     .or(status.local_url)
@@ -143,9 +159,14 @@ pub(crate) fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Err
                 copy_text_to_clipboard(&target);
             }
             MENU_QUIT_ID => {
-                let state = app.state::<AppState>();
-                state.is_quitting.store(true, Ordering::SeqCst);
-                app.exit(0);
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = app_clone.state::<AppState>();
+                    state.tunnel.stop().await;
+                    web_server::shutdown_web_server_sync(&app_clone);
+                    state.is_quitting.store(true, Ordering::SeqCst);
+                    app_clone.exit(0);
+                });
             }
             _ => {}
         })

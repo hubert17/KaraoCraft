@@ -16,6 +16,38 @@ export interface WebActivityEvent {
   message: string;
 }
 
+export type TunnelMode = 'external' | 'managedToken' | 'quickTunnel';
+export type TunnelProtocol = 'auto' | 'quic' | 'http2';
+export type TunnelStatus =
+  | 'disabled'
+  | 'stopped'
+  | 'downloading'
+  | 'starting'
+  | 'connected'
+  | 'error';
+
+export interface TunnelBinaryInfo {
+  installed: boolean;
+  path: string | null;
+  version: string | null;
+  source: 'managed' | 'system' | 'none' | string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+}
+
+export interface TunnelRuntimeSnapshot {
+  mode: TunnelMode;
+  protocol: TunnelProtocol;
+  status: TunnelStatus;
+  activeUrl: string | null;
+  readyConnections: number;
+  activeProtocol: string | null;
+  ingressWarning: string | null;
+  lastError: string | null;
+  downloadProgressPct: number | null;
+  binary: TunnelBinaryInfo;
+}
+
 export interface WebServerStatus {
   running: boolean;
   port: number;
@@ -23,6 +55,8 @@ export interface WebServerStatus {
   localUrl: string | null;
   lanUrl: string | null;
   externalUrl: string | null;
+  effectiveTunnelUrl: string | null;
+  orbstackOrigin: string;
   requirePasscode: boolean;
   passcode: string;
   fastAudioProxy: boolean;
@@ -33,7 +67,30 @@ export interface WebServerStatus {
   cacheBytes: number;
   logFilePath: string;
   logs: WebActivityEvent[];
+  tunnel: TunnelRuntimeSnapshot;
+  autoStartTunnel: boolean;
+  hasTunnelToken: boolean;
 }
+
+const DEFAULT_TUNNEL_SNAPSHOT: TunnelRuntimeSnapshot = {
+  mode: 'external',
+  protocol: 'auto',
+  status: 'disabled',
+  activeUrl: null,
+  readyConnections: 0,
+  activeProtocol: null,
+  ingressWarning: null,
+  lastError: null,
+  downloadProgressPct: null,
+  binary: {
+    installed: false,
+    path: null,
+    version: null,
+    source: 'none',
+    latestVersion: null,
+    updateAvailable: false,
+  },
+};
 
 export const showWebServerModalRef = ref(false);
 
@@ -77,6 +134,18 @@ export const useWebServerStore = defineStore('webServer', () => {
   const localUrl = ref<string | null>(null);
   const lanUrl = ref<string | null>(null);
   const externalUrl = ref<string>(saved.externalUrl ?? '');
+  const effectiveTunnelUrl = ref<string | null>(null);
+  const orbstackOrigin = ref<string>(`http://host.docker.internal:${port.value}`);
+  const tunnel = ref<TunnelRuntimeSnapshot>({
+    ...DEFAULT_TUNNEL_SNAPSHOT,
+    binary: { ...DEFAULT_TUNNEL_SNAPSHOT.binary },
+  });
+  const tunnelMode = ref<TunnelMode>('external');
+  const tunnelProtocol = ref<TunnelProtocol>('auto');
+  const autoStartTunnel = ref<boolean>(true);
+  const hasTunnelToken = ref<boolean>(false);
+  const isTunnelBusy = ref<boolean>(false);
+  const checkingCloudflaredUpdate = ref<boolean>(false);
   const requirePasscode = ref<boolean>(saved.requirePasscode ?? true);
   const passcode = ref<string>('');
   const fastAudioProxy = ref<boolean>(saved.fastAudioProxy ?? true);
@@ -113,6 +182,23 @@ export const useWebServerStore = defineStore('webServer', () => {
     lanUrl.value = status.lanUrl;
     if (status.externalUrl !== null && status.externalUrl !== undefined) {
       externalUrl.value = status.externalUrl;
+    } else if (status.tunnel && status.tunnel.mode === 'external') {
+      externalUrl.value = '';
+    }
+    effectiveTunnelUrl.value = status.effectiveTunnelUrl ?? null;
+    if (status.orbstackOrigin) {
+      orbstackOrigin.value = status.orbstackOrigin;
+    }
+    if (status.tunnel) {
+      tunnel.value = status.tunnel;
+      tunnelMode.value = status.tunnel.mode;
+      tunnelProtocol.value = status.tunnel.protocol;
+    }
+    if (typeof status.autoStartTunnel === 'boolean') {
+      autoStartTunnel.value = status.autoStartTunnel;
+    }
+    if (typeof status.hasTunnelToken === 'boolean') {
+      hasTunnelToken.value = status.hasTunnelToken;
     }
     requirePasscode.value = status.requirePasscode;
     passcode.value = status.passcode;
@@ -124,6 +210,18 @@ export const useWebServerStore = defineStore('webServer', () => {
     cacheBytes.value = status.cacheBytes;
     if (status.logFilePath) logFilePath.value = status.logFilePath;
     logs.value = status.logs;
+  }
+
+  function buildServerConfigPayload() {
+    return {
+      port: Number(port.value) || 48210,
+      bindMode: bindMode.value,
+      requirePasscode: requirePasscode.value,
+      passcode: passcode.value || null,
+      fastAudioProxy: fastAudioProxy.value,
+      keepAwake: keepAwake.value,
+      externalUrl: externalUrl.value.trim() || null,
+    };
   }
 
   async function init() {
@@ -161,15 +259,7 @@ export const useWebServerStore = defineStore('webServer', () => {
     persistCurrentPrefs();
     try {
       const status = await invokeBackend<WebServerStatus>('start_web_server', {
-        config: {
-          port: Number(port.value) || 48210,
-          bindMode: bindMode.value,
-          requirePasscode: requirePasscode.value,
-          passcode: passcode.value || null,
-          fastAudioProxy: fastAudioProxy.value,
-          keepAwake: keepAwake.value,
-          externalUrl: externalUrl.value.trim() || null,
-        },
+        config: buildServerConfigPayload(),
       });
       applyStatus(status);
     } catch (err) {
@@ -198,6 +288,99 @@ export const useWebServerStore = defineStore('webServer', () => {
       await stopServer();
     } else {
       await startServer();
+    }
+  }
+
+  async function updateTunnelSettings(params: {
+    mode: TunnelMode;
+    protocol: TunnelProtocol;
+    autoStartTunnel: boolean;
+    publicTunnelUrl?: string;
+    tunnelToken?: string;
+    clearTunnelToken?: boolean;
+  }): Promise<boolean> {
+    if (!isDesktopHost()) return false;
+    error.value = null;
+    if (params.publicTunnelUrl !== undefined) {
+      externalUrl.value = params.publicTunnelUrl.trim();
+      persistCurrentPrefs();
+    }
+    try {
+      const status = await invokeBackend<WebServerStatus>('update_tunnel_settings', {
+        mode: params.mode,
+        protocol: params.protocol,
+        autoStartTunnel: params.autoStartTunnel,
+        publicTunnelUrl: params.publicTunnelUrl ?? null,
+        tunnelToken: params.tunnelToken ?? null,
+        clearTunnelToken: params.clearTunnelToken ?? false,
+      });
+      applyStatus(status);
+      return true;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+      return false;
+    }
+  }
+
+  async function startTunnel(): Promise<boolean> {
+    if (!isDesktopHost()) return false;
+    isTunnelBusy.value = true;
+    error.value = null;
+    persistCurrentPrefs();
+    try {
+      const status = await invokeBackend<WebServerStatus>('start_tunnel', {
+        serverConfig: buildServerConfigPayload(),
+      });
+      applyStatus(status);
+      return true;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+      return false;
+    } finally {
+      isTunnelBusy.value = false;
+    }
+  }
+
+  async function stopTunnel(): Promise<void> {
+    if (!isDesktopHost()) return;
+    isTunnelBusy.value = true;
+    error.value = null;
+    try {
+      const status = await invokeBackend<WebServerStatus>('stop_tunnel');
+      applyStatus(status);
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+    } finally {
+      isTunnelBusy.value = false;
+    }
+  }
+
+  async function installOrUpdateCloudflared(): Promise<boolean> {
+    if (!isDesktopHost()) return false;
+    isTunnelBusy.value = true;
+    error.value = null;
+    try {
+      const status = await invokeBackend<WebServerStatus>('install_or_update_cloudflared');
+      applyStatus(status);
+      return true;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+      return false;
+    } finally {
+      isTunnelBusy.value = false;
+    }
+  }
+
+  async function checkCloudflaredUpdate(force = false): Promise<void> {
+    if (!isDesktopHost() || checkingCloudflaredUpdate.value) return;
+    checkingCloudflaredUpdate.value = true;
+    try {
+      const status = await invokeBackend<WebServerStatus>('check_cloudflared_update', { force });
+      applyStatus(status);
+    } catch {
+      // Silently ignore offline or rate-limited release checks
+    } finally {
+      checkingCloudflaredUpdate.value = false;
     }
   }
 
@@ -270,6 +453,15 @@ export const useWebServerStore = defineStore('webServer', () => {
     localUrl,
     lanUrl,
     externalUrl,
+    effectiveTunnelUrl,
+    orbstackOrigin,
+    tunnel,
+    tunnelMode,
+    tunnelProtocol,
+    autoStartTunnel,
+    hasTunnelToken,
+    isTunnelBusy,
+    checkingCloudflaredUpdate,
     requirePasscode,
     passcode,
     fastAudioProxy,
@@ -287,6 +479,11 @@ export const useWebServerStore = defineStore('webServer', () => {
     startServer,
     stopServer,
     toggleServer,
+    updateTunnelSettings,
+    startTunnel,
+    stopTunnel,
+    installOrUpdateCloudflared,
+    checkCloudflaredUpdate,
     regeneratePasscode,
     clearLogs,
     clearCacheNow,
