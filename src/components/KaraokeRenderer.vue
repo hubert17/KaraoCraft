@@ -50,7 +50,7 @@ function measureStage() {
 const effectiveStageHeightPx = computed(() => {
   const ratio = project.options.aspectRatio === '4:3' ? 4 / 3 : 16 / 9;
   const maxByWidth = wrapWidthPx.value / ratio;
-  return Math.max(150, Math.floor(Math.min(props.maxHeightPx, maxByWidth)));
+  return Math.max(110, Math.floor(Math.min(props.maxHeightPx, maxByWidth)));
 });
 
 onMounted(() => {
@@ -549,7 +549,7 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
         class="absolute"
         :class="[
           editableBox ? 'border border-dashed border-white/35 hover:border-white/65 transition-colors' : '',
-          editableBox && (!project.options.hCenter || !project.options.vCenter) ? 'cursor-move' : '',
+          editableBox && (!project.options.hCenter || !project.options.vCenter) ? 'cursor-move touch-none' : '',
         ]"
         :style="{
           left: `${project.options.boxLeft * 100}%`,
@@ -616,22 +616,22 @@ function startCornerDrag(corner: 'tl' | 'tr' | 'bl' | 'br' | 'move', e: PointerE
         <template v-if="editableBox">
           <div
             @pointerdown="startCornerDrag('tl', $event)"
-            class="absolute -left-2 -top-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nwse-resize hover:scale-125 transition-transform z-20"
+            class="absolute -left-2 -top-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nwse-resize hover:scale-125 transition-transform z-20 touch-none touch-hit-expand"
             title="Drag to resize lyrics width & line spacing"
           ></div>
           <div
             @pointerdown="startCornerDrag('tr', $event)"
-            class="absolute -right-2 -top-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nesw-resize hover:scale-125 transition-transform z-20"
+            class="absolute -right-2 -top-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nesw-resize hover:scale-125 transition-transform z-20 touch-none touch-hit-expand"
             title="Drag to resize lyrics width & line spacing"
           ></div>
           <div
             @pointerdown="startCornerDrag('bl', $event)"
-            class="absolute -left-2 -bottom-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nesw-resize hover:scale-125 transition-transform z-20"
+            class="absolute -left-2 -bottom-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nesw-resize hover:scale-125 transition-transform z-20 touch-none touch-hit-expand"
             title="Drag to resize lyrics width & line spacing"
           ></div>
           <div
             @pointerdown="startCornerDrag('br', $event)"
-            class="absolute -right-2 -bottom-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nwse-resize hover:scale-125 transition-transform z-20"
+            class="absolute -right-2 -bottom-2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-md cursor-nwse-resize hover:scale-125 transition-transform z-20 touch-none touch-hit-expand"
             title="Drag to resize lyrics width & line spacing"
           ></div>
         </template>

@@ -83,7 +83,12 @@ const timelineWrapRef = ref<HTMLDivElement | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 
 const viewportWidth = ref(900);
-const canvasHeight = 185;
+const canvasHeight = ref(185);
+
+function updateCanvasHeight() {
+  if (typeof window === 'undefined') return;
+  canvasHeight.value = window.innerWidth < 640 || window.innerHeight < 700 ? 140 : 185;
+}
 
 // Zoom in pixels per second (Line mode defaults wider view; Word mode defaults zoomed-in)
 const pixelsPerSec = ref(props.mode === 'line' ? 95 : 190);
@@ -286,7 +291,7 @@ watch(playingLineIdx, (activeIdx) => {
   }
 });
 
-watch([viewStartSec, pixelsPerSec, viewportWidth, canvasItemsRevision, activePeaks], () => {
+watch([viewStartSec, pixelsPerSec, viewportWidth, canvasHeight, canvasItemsRevision, activePeaks], () => {
   drawWaveform();
 });
 
@@ -422,9 +427,12 @@ function startItemDrag(
   window.addEventListener('pointercancel', onCancel);
 }
 
-// Find if pointer on waveform is hovering near an item's start/end boundary line (±6px), choosing nearest edge
-function findBoundaryHitAtX(localX: number): { item: TimelineItem; edge: 'start' | 'end' } | null {
-  const tolerancePx = 6;
+// Find if pointer on waveform is hovering near an item's start/end boundary line (±6px mouse, ±16px touch), choosing nearest edge
+function findBoundaryHitAtX(
+  localX: number,
+  pointerType?: string
+): { item: TimelineItem; edge: 'start' | 'end' } | null {
+  const tolerancePx = pointerType === 'touch' ? 16 : 6;
   let bestHit: { item: TimelineItem; edge: 'start' | 'end' } | null = null;
   let bestDist = Infinity;
   for (const it of visibleItems.value) {
@@ -444,20 +452,94 @@ function findBoundaryHitAtX(localX: number): { item: TimelineItem; edge: 'start'
   return bestHit;
 }
 
+const canvasPointers = new Map<number, { x: number; y: number }>();
+let isPinching = false;
+let pinchInitDist = 1;
+let pinchInitPps = 95;
+let pinchAnchorSec = 0;
+let suppressNextSeek = false;
+let pinchListenersAttached = false;
+
+function onPinchPointerMove(ev: PointerEvent) {
+  if (!canvasPointers.has(ev.pointerId)) return;
+  canvasPointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+  if (isPinching && canvasPointers.size >= 2 && canvasRef.value) {
+    const pts = Array.from(canvasPointers.values());
+    const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    const scale = dist / pinchInitDist;
+    const nextPps = Math.max(35, Math.min(480, Math.round(pinchInitPps * scale)));
+    const rect = canvasRef.value.getBoundingClientRect();
+    const midX = (pts[0].x + pts[1].x) * 0.5 - rect.left;
+    pixelsPerSec.value = nextPps;
+    viewStartSec.value = clampViewStart(pinchAnchorSec - midX / nextPps);
+  }
+}
+
+function onPinchPointerUp(ev: PointerEvent) {
+  canvasPointers.delete(ev.pointerId);
+  if (canvasPointers.size < 2) {
+    isPinching = false;
+  }
+  if (canvasPointers.size === 0) {
+    detachPinchListeners();
+    setTimeout(() => {
+      suppressNextSeek = false;
+    }, 0);
+  }
+}
+
+function attachPinchListeners() {
+  if (pinchListenersAttached) return;
+  pinchListenersAttached = true;
+  window.addEventListener('pointermove', onPinchPointerMove);
+  window.addEventListener('pointerup', onPinchPointerUp);
+  window.addEventListener('pointercancel', onPinchPointerUp);
+}
+
+function detachPinchListeners() {
+  if (!pinchListenersAttached) return;
+  pinchListenersAttached = false;
+  window.removeEventListener('pointermove', onPinchPointerMove);
+  window.removeEventListener('pointerup', onPinchPointerUp);
+  window.removeEventListener('pointercancel', onPinchPointerUp);
+}
+
 function onCanvasPointerMove(e: PointerEvent) {
-  if (!canvasRef.value || activeDragInfo.value || isManualPanning) return;
+  if (!canvasRef.value || activeDragInfo.value || isManualPanning || isPinching) return;
   const rect = canvasRef.value.getBoundingClientRect();
   const localX = e.clientX - rect.left;
-  hoverBoundaryCursor.value = Boolean(findBoundaryHitAtX(localX));
+  hoverBoundaryCursor.value = Boolean(findBoundaryHitAtX(localX, e.pointerType));
 }
 
 function onCanvasPointerDown(e: PointerEvent) {
   if (!canvasRef.value) return;
+  canvasPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  attachPinchListeners();
+
+  // Two-finger pinch-to-zoom on waveform
+  if (canvasPointers.size === 2) {
+    e.preventDefault();
+    activeDragCleanup?.();
+    isManualPanning = false;
+    const pts = Array.from(canvasPointers.values());
+    const rect = canvasRef.value.getBoundingClientRect();
+    const midX = (pts[0].x + pts[1].x) * 0.5 - rect.left;
+    isPinching = true;
+    pinchInitDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    pinchInitPps = pixelsPerSec.value;
+    pinchAnchorSec = xToTime(midX);
+    suppressNextSeek = true;
+    return;
+  }
+
+  if (isPinching || canvasPointers.size > 2) return;
+
   const rect = canvasRef.value.getBoundingClientRect();
   const localX = e.clientX - rect.left;
 
   // 1. Check if grabbing a segment boundary directly on the waveform
-  const hit = findBoundaryHitAtX(localX);
+  const hit = findBoundaryHitAtX(localX, e.pointerType);
   if (hit) {
     startItemDrag(hit.item, hit.edge, e);
     return;
@@ -472,6 +554,7 @@ function onCanvasPointerDown(e: PointerEvent) {
   let dragged = false;
 
   const onMove = (ev: PointerEvent) => {
+    if (isPinching) return;
     const dx = ev.clientX - downX;
     if (Math.abs(dx) > 4) {
       dragged = true;
@@ -491,7 +574,7 @@ function onCanvasPointerDown(e: PointerEvent) {
 
   const onUp = (ev: PointerEvent) => {
     cleanup();
-    if (!dragged) {
+    if (!dragged && !suppressNextSeek) {
       const clickX = ev.clientX - rect.left;
       const targetSec = Math.max(0, Math.min(project.duration || 0, xToTime(clickX)));
       project.seekAudio(targetSec);
@@ -551,7 +634,7 @@ function drawWaveform() {
   const canvas = canvasRef.value;
   if (!canvas) return;
   const w = Math.max(100, viewportWidth.value);
-  const h = canvasHeight;
+  const h = canvasHeight.value;
   const dpr = window.devicePixelRatio || 1;
 
   if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
@@ -700,10 +783,12 @@ function onKeyDown(e: KeyboardEvent) {
 let resizeObserver: ResizeObserver | null = null;
 
 onMounted(() => {
+  updateCanvasHeight();
   if (timelineWrapRef.value) {
     viewportWidth.value = timelineWrapRef.value.clientWidth || 900;
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
+        updateCanvasHeight();
         if (timelineWrapRef.value) {
           viewportWidth.value = timelineWrapRef.value.clientWidth || 900;
         }
@@ -711,6 +796,7 @@ onMounted(() => {
       resizeObserver.observe(timelineWrapRef.value);
     }
   }
+  window.addEventListener('resize', updateCanvasHeight);
   const initialTarget = activeLines.value[project.selectedLineIndex]?.startSec ?? 0;
   centerViewportAround(initialTarget);
   syncAudioMonitor();
@@ -720,18 +806,21 @@ onMounted(() => {
 
 onUnmounted(() => {
   activeDragCleanup?.();
+  detachPinchListeners();
+  canvasPointers.clear();
   resizeObserver?.disconnect();
+  window.removeEventListener('resize', updateCanvasHeight);
   window.removeEventListener('keydown', onKeyDown);
   audioEngine.setVocalMonitorTrack(null);
 });
 </script>
 
 <template>
-  <div class="h-full flex flex-col bg-white px-6 py-4 gap-3.5 overflow-hidden select-none">
+  <div class="h-full flex flex-col bg-white px-3 py-2.5 sm:px-5 sm:py-3 lg:px-6 lg:py-4 gap-2 sm:gap-3 lg:gap-3.5 overflow-hidden select-none pb-safe">
     <!-- MULTI-LYRICS TRACK SWITCHER BAR (visible when 2 or 3 tabs exist) -->
     <div
       v-if="project.tracks.length > 1"
-      class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
+      class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2"
     >
       <div class="flex flex-wrap items-center gap-1.5">
         <button
@@ -774,7 +863,7 @@ onUnmounted(() => {
       <div class="flex items-center gap-2">
         <span
           v-if="activeTimingTrack.vocalFileName"
-          class="text-[11px] font-mono text-slate-500 truncate max-w-[200px]"
+          class="hidden sm:inline text-[11px] font-mono text-slate-500 truncate max-w-[200px]"
           :title="activeTimingTrack.vocalFileName"
         >
           {{ activeTimingTrack.vocalFileName }}
@@ -800,9 +889,9 @@ onUnmounted(() => {
     <!-- TOP HALF: Centered Scrollable Lyric List (Slides 6 & 7) -->
     <div
       ref="lyricScrollRef"
-      class="flex-1 min-h-[190px] overflow-y-auto border border-slate-300 rounded-xl bg-white px-5 py-3 shadow-2xs"
+      class="flex-1 min-h-[120px] sm:min-h-[160px] lg:min-h-[190px] overflow-y-auto border border-slate-300 rounded-xl bg-white px-2.5 sm:px-4 lg:px-5 py-2 lg:py-3 shadow-2xs"
     >
-      <div v-if="activeLines.length === 0" class="h-full flex items-center justify-center text-lg text-slate-400">
+      <div v-if="activeLines.length === 0" class="h-full flex items-center justify-center text-center text-sm sm:text-lg text-slate-400 px-3">
         No lyrics synced yet for {{ activeTimingTrack.name }}. Paste lyrics on Basics and click Apply &amp; Re-Sync.
       </div>
 
@@ -828,10 +917,10 @@ onUnmounted(() => {
           <!-- Left Frame Number Badge (1, 2, 3...) -->
           <div
             v-if="isFirstLineOfFrame(lIdx)"
-            class="absolute left-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1.5"
+            class="absolute left-1.5 sm:left-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1.5"
           >
             <span
-              class="min-w-[26px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 text-sm font-bold text-center"
+              class="min-w-[22px] sm:min-w-[26px] px-1.5 sm:px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 text-xs sm:text-sm font-bold text-center"
               :title="`Screen Frame ${line.frameIndex + 1}`"
             >
               {{ line.frameIndex + 1 }}
@@ -839,10 +928,10 @@ onUnmounted(() => {
           </div>
 
           <!-- LINE TIMINGS MODE TEXT (+ Paired Sub-lines preview when viewing Tab 0) -->
-          <div v-if="mode === 'line'" class="flex flex-col items-center gap-0.5 px-14">
+          <div v-if="mode === 'line'" class="flex flex-col items-center gap-0.5 px-10 sm:px-14">
             <span
               v-if="line.text.trim()"
-              class="text-[19px] leading-snug px-3 py-0.5 rounded-md transition-colors"
+              class="text-base sm:text-[19px] leading-snug px-2.5 sm:px-3 py-0.5 rounded-md transition-colors"
               :class="
                 project.activeLineIndexAtPlayhead === lIdx || project.selectedLineIndex === lIdx
                   ? 'bg-[#3dbeff] text-slate-950 font-semibold'
@@ -869,7 +958,7 @@ onUnmounted(() => {
           </div>
 
           <!-- WORD TIMINGS MODE TOKENS -->
-          <div v-else class="flex flex-wrap items-center justify-center gap-1.5 px-14">
+          <div v-else class="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 px-10 sm:px-14">
             <span v-if="line.words.length === 0" class="text-sm italic text-slate-400">
               (Silent / blank slot)
             </span>
@@ -878,7 +967,7 @@ onUnmounted(() => {
               :key="word.id"
               type="button"
               @click.stop="selectWordFromList(lIdx, wIdx)"
-              class="text-[19px] leading-snug px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+              class="text-base sm:text-[19px] leading-snug px-2 py-0.5 rounded-md transition-colors cursor-pointer"
               :class="
                 playingWordId === word.id ||
                 project.selectedWordId === word.id
@@ -896,7 +985,7 @@ onUnmounted(() => {
             @click.stop="focusLineInWaveform(lIdx)"
             title="Jump waveform to line start"
             aria-label="Jump waveform to line start"
-            class="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400 hover:text-brand-purple hover:bg-purple-50 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+            class="absolute right-1.5 sm:right-2 top-1/2 -translate-y-1/2 text-[11px] sm:text-xs font-mono text-slate-400 hover:text-brand-purple hover:bg-purple-50 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
           >
             {{ formatClock(line.startSec) }}
           </button>
@@ -911,8 +1000,15 @@ onUnmounted(() => {
       @wheel="onTimelineWheel"
     >
       <!-- Live Drag Readout Pill -->
-      <div class="h-5 flex items-center justify-between px-1 text-xs text-slate-500">
-        <span>
+      <div class="min-h-5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] sm:text-xs text-slate-500">
+        <span class="sm:hidden">
+          {{
+            mode === 'line'
+              ? 'Drag pills/edges • Pinch waveform to zoom'
+              : 'Drag word edges • Pinch waveform to zoom'
+          }}
+        </span>
+        <span class="hidden sm:inline">
           {{
             mode === 'line'
               ? 'Drag pill edges or blue shading lines to adjust line start/end • Click waveform to scrub'
@@ -925,11 +1021,11 @@ onUnmounted(() => {
       </div>
 
       <!-- 1. Draggable Pill Capsule Track (Directly above Waveform!) -->
-      <div class="relative w-full h-10 overflow-hidden">
+      <div class="relative w-full h-10 overflow-hidden touch-none">
         <div
           v-for="item in visibleItems"
           :key="item.key"
-          class="absolute top-1 h-8 rounded-full border flex items-center justify-center overflow-hidden shadow-2xs transition-colors group"
+          class="absolute top-1 h-8 rounded-full border flex items-center justify-center overflow-hidden shadow-2xs transition-colors group touch-none"
           :class="
             isItemPlaying(item) || item.isSelected
               ? 'bg-[#3dbeff] border-[#0284c7] text-slate-950 font-semibold z-10'
@@ -944,19 +1040,19 @@ onUnmounted(() => {
           <!-- Left Resize Handle -->
           <div
             @pointerdown.stop="startItemDrag(item, 'start', $event)"
-            class="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-slate-900/15 z-20"
+            class="absolute left-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-slate-900/15 z-20 touch-none"
             title="Drag start time"
           ></div>
 
           <!-- Capsule Label -->
-          <span class="px-2.5 text-[15px] truncate pointer-events-none">
+          <span class="px-2.5 text-sm sm:text-[15px] truncate pointer-events-none">
             {{ item.label }}
           </span>
 
           <!-- Right Resize Handle -->
           <div
             @pointerdown.stop="startItemDrag(item, 'end', $event)"
-            class="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-slate-900/15 z-20"
+            class="absolute right-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-slate-900/15 z-20 touch-none"
             title="Drag end time"
           ></div>
         </div>
@@ -966,7 +1062,7 @@ onUnmounted(() => {
       <div class="relative w-full rounded-lg overflow-hidden border border-slate-300">
         <canvas
           ref="canvasRef"
-          class="block w-full"
+          class="block w-full touch-none"
           :class="hoverBoundaryCursor ? 'cursor-ew-resize' : 'cursor-pointer'"
           :style="{ height: `${canvasHeight}px` }"
           @pointermove="onCanvasPointerMove"
@@ -982,30 +1078,34 @@ onUnmounted(() => {
       <!-- 3. Song Minimap / Horizontal Overview Scrubber -->
       <div
         v-if="project.duration > 0"
-        class="relative w-full h-3.5 bg-slate-100 hover:bg-slate-200/80 rounded-full border border-slate-200 cursor-pointer overflow-hidden mt-0.5"
+        class="py-1.5 sm:py-0 cursor-pointer touch-none mt-0.5"
         title="Click or drag to jump anywhere in the song"
         @pointerdown="onMinimapPointerDown"
       >
-        <!-- Viewport Window Thumb -->
         <div
-          class="absolute top-0 bottom-0 bg-sky-300/70 border-x border-sky-500 rounded-full"
-          :style="{
-            left: `${(viewStartSec / project.duration) * 100}%`,
-            width: `${Math.min(100, (viewSpanSec / project.duration) * 100)}%`,
-          }"
-        ></div>
-        <!-- Playhead Dot on Minimap -->
-        <div
-          class="absolute top-0 bottom-0 w-0.5 bg-red-600"
-          :style="{ left: `${(project.currentTime / project.duration) * 100}%` }"
-        ></div>
+          class="relative w-full h-4 sm:h-3.5 bg-slate-100 hover:bg-slate-200/80 rounded-full border border-slate-200 overflow-hidden"
+        >
+          <!-- Viewport Window Thumb -->
+          <div
+            class="absolute top-0 bottom-0 bg-sky-300/70 border-x border-sky-500 rounded-full"
+            :style="{
+              left: `${(viewStartSec / project.duration) * 100}%`,
+              width: `${Math.min(100, (viewSpanSec / project.duration) * 100)}%`,
+            }"
+          ></div>
+          <!-- Playhead Dot on Minimap -->
+          <div
+            class="absolute top-0 bottom-0 w-0.5 bg-red-600"
+            :style="{ left: `${(project.currentTime / project.duration) * 100}%` }"
+          ></div>
+        </div>
       </div>
     </div>
 
-    <!-- TRANSPORT & TOOLS BAR (Bottom Row matching Slides 6 & 7) -->
-    <div class="shrink-0 pt-1 flex items-center justify-between gap-4">
+    <!-- TRANSPORT & TOOLS BAR (Bottom Row: 2 compact rows < lg, 1 row matching Slides 6 & 7 at lg+) -->
+    <div class="shrink-0 pt-1 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-4">
       <!-- Left Helpers: Undo + Tap Sync + Speed -->
-      <div class="flex items-center gap-2">
+      <div class="order-2 lg:order-1 flex items-center gap-1.5 sm:gap-2 w-full lg:w-auto justify-between lg:justify-start">
         <Tooltip>
           <TooltipTrigger as-child>
             <span class="inline-flex">
@@ -1013,7 +1113,7 @@ onUnmounted(() => {
                 type="button"
                 :disabled="project.undoStack.length === 0"
                 @click="project.undo()"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-sm font-semibold text-slate-800 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-xs sm:text-sm font-semibold text-slate-800 transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <Undo2 class="w-4 h-4" />
                 <span>Undo</span>
@@ -1028,7 +1128,7 @@ onUnmounted(() => {
             <button
               type="button"
               @click="project.tapSyncCurrentLine()"
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sm font-semibold text-sky-950 transition-colors cursor-pointer"
+              class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-xs sm:text-sm font-semibold text-sky-950 transition-colors cursor-pointer"
             >
               <Hand class="w-4 h-4 text-sky-600" />
               <span>Tap Start (T)</span>
@@ -1046,7 +1146,7 @@ onUnmounted(() => {
               >
                 <SelectTrigger
                   aria-label="Playback Speed"
-                  class="h-8.5 w-[130px] rounded-lg border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 cursor-pointer"
+                  class="h-8.5 w-[112px] sm:w-[130px] rounded-lg border-slate-300 bg-white px-2 sm:px-2.5 text-xs sm:text-sm font-semibold text-slate-800 cursor-pointer"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -1063,7 +1163,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Center Play/Pause + Clock -->
-      <div class="flex items-center gap-3">
+      <div class="order-1 lg:order-2 flex items-center gap-2 sm:gap-3">
         <Tooltip>
           <TooltipTrigger as-child>
             <button
@@ -1079,14 +1179,14 @@ onUnmounted(() => {
           <TooltipContent>Play / Pause (Spacebar)</TooltipContent>
         </Tooltip>
 
-        <span class="font-mono text-base font-semibold text-slate-700 min-w-[140px]">
+        <span class="font-mono text-sm sm:text-base font-semibold text-slate-700 min-w-0 lg:min-w-[140px] tabular-nums">
           {{ formatClock(project.currentTime) }}
           <span class="text-slate-400 font-normal">/ {{ formatClock(project.duration) }}</span>
         </span>
       </div>
 
       <!-- Right Zoom - / + Buttons (Slides 6 & 7) -->
-      <div class="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden shadow-2xs">
+      <div class="order-1 lg:order-3 inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden shadow-2xs shrink-0">
         <Tooltip>
           <TooltipTrigger as-child>
             <button

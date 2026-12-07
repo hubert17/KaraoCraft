@@ -45,6 +45,10 @@ let resizeObserver: ResizeObserver | null = null;
 function recalcPreviewHeight() {
   if (!pageRef.value || !transportControlsRef.value || !bottomCardsRef.value) return;
   const pageH = pageRef.value.clientHeight;
+  if (window.innerWidth < 1024) {
+    previewMaxHeightPx.value = Math.min(260, Math.max(165, Math.floor(pageH * 0.34)));
+    return;
+  }
   const transportH = transportControlsRef.value.offsetHeight;
   const bottomH = bottomCardsRef.value.offsetHeight;
   // Account for py-5 (40px), gap (16px), player box padding/border (34px), and transport mt-3 (12px)
@@ -216,10 +220,10 @@ function onBgImageSelect(e: Event) {
 </script>
 
 <template>
-  <div ref="pageRef" class="h-full overflow-y-auto bg-white px-8 py-5">
+  <div ref="pageRef" class="h-full overflow-y-auto bg-white px-4 py-4 sm:px-6 lg:px-8 lg:py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
     <div class="max-w-5xl mx-auto space-y-4">
       <!-- 1. Live Synchronized Karaoke Video Player -->
-      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col items-center">
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 sm:p-4 flex flex-col items-center">
         <KaraokeRenderer :editable-box="false" :max-height-px="previewMaxHeightPx" />
 
         <!-- Player Scrubber & Transport Controls (isolated from form to avoid 60Hz re-renders) -->
@@ -263,9 +267,9 @@ function onBgImageSelect(e: Event) {
               </Tooltip>
             </div>
 
-            <div class="h-5 w-px bg-slate-300 mx-1.5"></div>
+            <div class="hidden sm:block h-5 w-px bg-slate-300 mx-1.5"></div>
 
-            <span class="text-sm font-semibold text-slate-600 mr-1">Preview Audio:</span>
+            <span class="text-xs sm:text-sm font-semibold text-slate-600 mr-1">Preview Audio:</span>
 
             <!-- Instrumental Only -->
             <Tooltip>
@@ -275,7 +279,7 @@ function onBgImageSelect(e: Event) {
                     type="button"
                     :disabled="!project.instrumentalFile"
                     @click="project.setMixMode('instrumental')"
-                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     :class="
                       project.mixMode === 'instrumental' && project.instrumentalFile
                         ? 'bg-brand-purple text-white shadow-sm'
@@ -310,7 +314,7 @@ function onBgImageSelect(e: Event) {
                       project.isGeneratingMelodyGuide
                     "
                     @click="project.setMixMode('melody')"
-                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     :class="
                       project.mixMode === 'melody' && project.instrumentalFile && project.melodyGuideFile
                         ? 'bg-brand-purple text-white shadow-sm'
@@ -344,7 +348,7 @@ function onBgImageSelect(e: Event) {
                     type="button"
                     :disabled="!project.instrumentalFile"
                     @click="project.setMixMode('mix')"
-                    class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     :class="
                       project.mixMode === 'mix' && project.instrumentalFile
                         ? 'bg-brand-purple text-white shadow-sm'
@@ -371,7 +375,7 @@ function onBgImageSelect(e: Event) {
                 <button
                   type="button"
                   @click="project.setMixMode('vocal')"
-                  class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                  class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
                   :class="
                     project.mixMode === 'vocal' || !project.instrumentalFile
                       ? 'bg-brand-purple text-white shadow-sm'
@@ -385,7 +389,7 @@ function onBgImageSelect(e: Event) {
               <TooltipContent>Vocal Stem Only</TooltipContent>
             </Tooltip>
 
-            <div class="h-5 w-px bg-slate-300 mx-1.5"></div>
+            <div class="hidden sm:block h-5 w-px bg-slate-300 mx-1.5"></div>
 
             <!-- Hidden file input fallback for browser mode -->
             <input
@@ -402,7 +406,7 @@ function onBgImageSelect(e: Event) {
                 <button
                   type="button"
                   @click="handleBrowseBgImage"
-                  class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                  class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
                   :class="
                     project.bgImageDataUrl
                       ? 'bg-brand-purple text-white shadow-sm'
@@ -428,7 +432,7 @@ function onBgImageSelect(e: Event) {
                 <button
                   type="button"
                   @click="project.selectBgImageFile(null)"
-                  class="w-9 h-9 rounded-lg bg-white border border-slate-300 text-slate-500 hover:text-red-600 hover:border-red-300 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
+                  class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg bg-white border border-slate-300 text-slate-500 hover:text-red-600 hover:border-red-300 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
                   aria-label="Remove Image Background"
                 >
                   <X class="w-4 h-4" />
@@ -441,9 +445,9 @@ function onBgImageSelect(e: Event) {
       </div>
 
       <!-- 2. Backing Track & Export Cards -->
-      <div ref="bottomCardsRef" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div ref="bottomCardsRef" class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5">
         <!-- Attach Instrumental, Backing Vocals & Melody Guide + Gain Panel -->
-        <div class="lg:col-span-5 bg-white rounded-2xl shadow-card border border-slate-200 p-5 flex flex-col justify-start gap-3">
+        <div class="lg:col-span-5 bg-white rounded-2xl shadow-card border border-slate-200 p-4 sm:p-5 flex flex-col justify-start gap-3">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 text-lg font-bold text-slate-900">
               <Music class="w-5 h-5 text-brand-purple" />
@@ -861,7 +865,7 @@ function onBgImageSelect(e: Event) {
         </div>
 
         <!-- Render MP4 & Download Subtitles -->
-        <div class="lg:col-span-7 bg-white rounded-2xl shadow-card border border-slate-200 p-5 space-y-4">
+        <div class="lg:col-span-7 bg-white rounded-2xl shadow-card border border-slate-200 p-4 sm:p-5 space-y-4">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2 text-lg font-bold text-slate-900">
               <Film class="w-5 h-5 text-brand-purple" />
@@ -934,7 +938,7 @@ function onBgImageSelect(e: Event) {
             type="button"
             :disabled="project.isRenderingMp4 || project.lines.length === 0"
             @click="project.renderMp4Video(renderQuality, exportAudioChoice)"
-            class="relative overflow-hidden w-full rounded-xl py-3.5 px-6 font-bold text-lg shadow-sm transition-all flex items-center justify-center gap-2.5"
+            class="relative overflow-hidden w-full rounded-xl py-3 sm:py-3.5 px-4 sm:px-6 font-bold text-base sm:text-lg shadow-sm transition-all flex items-center justify-center gap-2.5"
             :class="
               project.isRenderingMp4
                 ? 'bg-purple-50 border border-purple-200 text-purple-950 cursor-wait shadow-none'
@@ -1028,11 +1032,11 @@ function onBgImageSelect(e: Event) {
           </div>
 
           <!-- Subtitle Exports -->
-          <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center gap-3">
+          <div class="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             <button
               type="button"
               @click="project.exportAssFile()"
-              class="flex-1 inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
+              class="w-full inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-sm sm:text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
             >
               <FileCode class="w-4 h-4 text-brand-purple" />
               <span>Export .ASS Karaoke</span>
@@ -1040,7 +1044,7 @@ function onBgImageSelect(e: Event) {
             <button
               type="button"
               @click="project.exportLrcFile()"
-              class="flex-1 inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
+              class="w-full inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-sm sm:text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
             >
               <FileText class="w-4 h-4 text-sky-600" />
               <span>Export .LRC Lyrics</span>

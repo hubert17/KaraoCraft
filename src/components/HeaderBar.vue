@@ -32,6 +32,7 @@ import {
   Info,
   Globe,
   Loader2,
+  MoreHorizontal,
   X,
 } from '@lucide/vue';
 
@@ -129,7 +130,7 @@ onBeforeUnmount(() => {
         ? project.screen === 'setup'
           ? 'pt-7 pb-3 px-8'
           : 'pt-6 pb-2.5 px-6'
-        : 'py-3 px-6'
+        : 'py-2 px-3 sm:py-2.5 sm:px-5 lg:py-3 lg:px-6'
     "
   >
     <input
@@ -142,120 +143,120 @@ onBeforeUnmount(() => {
 
     <!-- Setup Screen Header: Centered Musical Staff Banner (Slide 1 style) -->
     <div v-if="project.screen === 'setup'" class="max-w-6xl mx-auto relative flex items-center justify-center">
-      <div class="w-full musical-staff-bg py-2 flex items-center justify-center">
-        <div class="bg-white/90 px-6 rounded-full flex items-baseline gap-1">
-          <span class="text-5xl font-serif font-bold tracking-tight text-slate-900">𝄞</span>
-          <span class="text-5xl font-script italic font-bold tracking-wide text-slate-900">
+      <div class="w-full musical-staff-bg py-1.5 md:py-2 flex items-center justify-between md:justify-center gap-2">
+        <div class="bg-white/95 md:bg-white/90 px-2.5 sm:px-4 md:px-6 rounded-full flex items-baseline gap-1 min-w-0">
+          <span class="text-2xl sm:text-3xl md:text-5xl font-serif font-bold tracking-tight text-slate-900">𝄞</span>
+          <span class="text-2xl sm:text-3xl md:text-5xl font-script italic font-bold tracking-wide text-slate-900">
             KaraoCraft
           </span>
         </div>
-      </div>
 
-      <div class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-2.5 titlebar-no-drag">
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              @click="project.newProject()"
-              aria-label="New Project"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
-            >
-              <FilePlus2 class="w-4 h-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>New Project (Clear Everything)</TooltipContent>
-        </Tooltip>
+        <div class="flex items-center gap-1.5 sm:gap-2 md:gap-2.5 bg-white/95 md:bg-transparent p-1 md:p-0 rounded-xl shrink-0 md:absolute md:right-0 md:top-1/2 md:-translate-y-1/2 titlebar-no-drag">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                @click="project.newProject()"
+                aria-label="New Project"
+                class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+              >
+                <FilePlus2 class="w-4 h-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>New Project (Clear Everything)</TooltipContent>
+          </Tooltip>
 
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              :disabled="project.isOpeningProject"
-              @click="handleOpenClick"
-              aria-label="Open Project"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-            >
-              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
-              <FolderOpen v-else class="w-4 h-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>Open Project (.json / .zip)</TooltipContent>
-        </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                :disabled="project.isOpeningProject"
+                @click="handleOpenClick"
+                aria-label="Open Project"
+                class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+              >
+                <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
+                <FolderOpen v-else class="w-4 h-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Open Project (.json / .zip)</TooltipContent>
+          </Tooltip>
 
-        <Tooltip v-if="project.isDesktopEnv">
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              @click="showWebServerModalRef = true"
-              aria-label="Web Server & LAN Access"
-              class="relative inline-flex items-center justify-center border rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
-              :class="
-                webServer.running
-                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
-              "
-            >
-              <Globe class="w-4 h-4" />
-              <span
-                v-if="webServer.running || webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'"
-                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-white animate-pulse"
+          <Tooltip v-if="project.isDesktopEnv">
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                @click="showWebServerModalRef = true"
+                aria-label="Web Server & LAN Access"
+                class="relative inline-flex items-center justify-center border rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
                 :class="
-                  webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
+                  webServer.running
+                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
                 "
-              ></span>
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {{
-              webServer.tunnel.status === 'connected' && webServer.effectiveTunnelUrl
-                ? `Web Server Live (:${webServer.port}) · Tunnel: ${webServer.effectiveTunnelUrl}`
-                : webServer.tunnel.status === 'downloading'
-                  ? 'Downloading cloudflared...'
-                  : webServer.tunnel.status === 'starting'
-                    ? `Web Server Live (:${webServer.port}) · Connecting Tunnel...`
-                    : webServer.running
-                      ? `Web Server Live (:${webServer.port})`
-                      : 'Web Server & Cloudflare Tunnel'
-            }}
-          </TooltipContent>
-        </Tooltip>
+              >
+                <Globe class="w-4 h-4" />
+                <span
+                  v-if="webServer.running || webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'"
+                  class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-white animate-pulse"
+                  :class="
+                    webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  "
+                ></span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {{
+                webServer.tunnel.status === 'connected' && webServer.effectiveTunnelUrl
+                  ? `Web Server Live (:${webServer.port}) · Tunnel: ${webServer.effectiveTunnelUrl}`
+                  : webServer.tunnel.status === 'downloading'
+                    ? 'Downloading cloudflared...'
+                    : webServer.tunnel.status === 'starting'
+                      ? `Web Server Live (:${webServer.port}) · Connecting Tunnel...`
+                      : webServer.running
+                        ? `Web Server Live (:${webServer.port})`
+                        : 'Web Server & Cloudflare Tunnel'
+              }}
+            </TooltipContent>
+          </Tooltip>
 
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              @click="showAboutModalRef = true"
-              aria-label="About KaraoCraft"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
-            >
-              <Info class="w-4 h-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>About KaraoCraft</TooltipContent>
-        </Tooltip>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                @click="showAboutModalRef = true"
+                aria-label="About KaraoCraft"
+                class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+              >
+                <Info class="w-4 h-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>About KaraoCraft</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
     </div>
 
     <!-- Editor Screen Header: Left Brand on Musical Staff + Song Badge + Actions (Slide 2 style) -->
     <div
       v-else
-      class="w-full musical-staff-bg py-1 flex items-center justify-between gap-4"
+      class="w-full musical-staff-bg py-1 flex items-center justify-between gap-2 lg:gap-4"
       :class="project.isDesktopEnv ? 'pl-14' : ''"
     >
-      <div class="flex items-center gap-4">
+      <div class="flex items-center gap-2 lg:gap-4 min-w-0">
         <Tooltip>
           <TooltipTrigger as-child>
             <button
               type="button"
               @click="handleBackToSetup"
-              class="bg-white/95 hover:bg-slate-50 px-3 py-1 rounded-xl border border-transparent hover:border-slate-200 flex items-center gap-2 transition-all group titlebar-no-drag cursor-pointer"
+              class="bg-white/95 hover:bg-slate-50 px-2 py-1 lg:px-3 lg:py-1 rounded-xl border border-transparent hover:border-slate-200 flex items-center gap-1 sm:gap-1.5 lg:gap-2 transition-all group titlebar-no-drag cursor-pointer shrink-0"
               aria-label="Back to Song Setup"
             >
               <ArrowLeft class="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
-              <span class="text-2xl font-serif font-bold text-slate-900">𝄞</span>
-              <span class="text-3xl font-script italic font-bold text-slate-900 leading-none">
+              <span class="text-lg sm:text-xl lg:text-2xl font-serif font-bold text-slate-900">𝄞</span>
+              <span class="text-xl sm:text-2xl lg:text-3xl font-script italic font-bold text-slate-900 leading-none">
                 KaraoCraft
               </span>
             </button>
@@ -265,14 +266,15 @@ onBeforeUnmount(() => {
 
         <div
           v-if="project.title || project.artist"
-          class="bg-white/95 border border-slate-200 rounded-full px-4 py-1 text-base text-slate-700 shadow-sm truncate max-w-md"
+          class="hidden sm:block bg-white/95 border border-slate-200 rounded-full px-3 lg:px-4 py-1 text-sm lg:text-base text-slate-700 shadow-sm truncate max-w-[180px] md:max-w-xs lg:max-w-md"
         >
           <span class="font-semibold text-slate-900">{{ project.title || 'Untitled Song' }}</span>
           <span v-if="project.artist" class="text-slate-500"> — {{ project.artist }}</span>
         </div>
       </div>
 
-      <div class="flex items-center gap-2.5 bg-white/95 px-2 py-0.5 rounded-xl titlebar-no-drag">
+      <!-- Desktop Right Cluster (100% preserved at lg+) -->
+      <div class="hidden lg:flex items-center gap-2.5 bg-white/95 px-2 py-0.5 rounded-xl titlebar-no-drag">
         <Tooltip>
           <TooltipTrigger as-child>
             <button
@@ -415,22 +417,119 @@ onBeforeUnmount(() => {
           </DropdownMenu>
         </div>
       </div>
+
+      <!-- Mobile / Tablet Right Cluster (< lg) -->
+      <div class="flex lg:hidden items-center gap-1.5 bg-white/95 px-1.5 py-0.5 rounded-xl titlebar-no-drag shrink-0">
+        <button
+          type="button"
+          @click="handlePrimarySave"
+          class="inline-flex items-center gap-1 bg-brand-purple hover:bg-brand-purpleHover text-white rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+        >
+          <Check v-if="project.projectSaveStatus" class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-300" />
+          <Save v-else class="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          <span>{{ project.projectSaveStatus || 'Save' }}</span>
+        </button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              aria-label="More actions"
+              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer"
+            >
+              <MoreHorizontal class="w-4 h-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="w-64 rounded-xl p-1.5 bg-white border-slate-200 shadow-lg">
+            <div v-if="project.title || project.artist" class="px-2.5 py-1.5">
+              <div class="text-sm font-bold text-slate-900 truncate">
+                {{ project.title || 'Untitled Song' }}
+              </div>
+              <div v-if="project.artist" class="text-xs text-slate-500 truncate">
+                {{ project.artist }}
+              </div>
+            </div>
+
+            <div class="px-2.5 py-2 my-0.5 bg-slate-50 border border-slate-200/70 rounded-lg text-xs text-slate-500 space-y-1">
+              <div class="grid grid-cols-3 gap-1 text-center">
+                <div>
+                  <div class="font-bold text-slate-800 tabular-nums">{{ project.lines.length }}</div>
+                  <div class="text-[11px]">Lines</div>
+                </div>
+                <div>
+                  <div class="font-bold text-slate-800 tabular-nums">{{ project.totalWordsCount }}</div>
+                  <div class="text-[11px]">Words</div>
+                </div>
+                <div>
+                  <div class="font-bold text-slate-800 tabular-nums">{{ project.totalFramesCount }}</div>
+                  <div class="text-[11px]">Frames</div>
+                </div>
+              </div>
+              <div
+                v-if="project.tracks.length > 1"
+                class="pt-1 border-t border-slate-200/70 flex items-center justify-between text-[11px]"
+              >
+                <span>Lyrics Tabs</span>
+                <span class="font-bold text-brand-purple">{{ project.tracks.length }} / 3</span>
+              </div>
+            </div>
+
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem
+              @select="handleSaveAs"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+            >
+              <Save class="w-4 h-4 text-slate-500" />
+              <span>Save As…</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              :disabled="project.isOpeningProject"
+              @select="handleOpenClick"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+            >
+              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
+              <FolderOpen v-else class="w-4 h-4 text-slate-500" />
+              <span>Open Project (.json / .zip)</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              @select="project.newProject()"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+            >
+              <FilePlus2 class="w-4 h-4 text-slate-500" />
+              <span>New Project</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator />
+
+            <DropdownMenuItem
+              @select="showAboutModalRef = true"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+            >
+              <Info class="w-4 h-4 text-slate-500" />
+              <span>About KaraoCraft</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
 
     <!-- Project Open / Upload Progress Banner -->
     <div
       v-if="project.isOpeningProject"
-      class="mt-2.5 max-w-4xl mx-auto relative overflow-hidden bg-purple-50 border border-purple-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-purple-950 titlebar-no-drag"
+      class="mt-2.5 max-w-4xl mx-auto relative overflow-hidden bg-purple-50 border border-purple-200 rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-purple-950 titlebar-no-drag"
     >
       <div
         class="absolute inset-y-0 left-0 bg-brand-purple/15 transition-[width] duration-200 ease-out"
         :style="{ width: `${Math.max(4, Math.min(100, project.projectOpenProgress))}%` }"
       ></div>
-      <div class="relative z-10 flex items-center gap-2 font-semibold">
+      <div class="relative z-10 flex items-center gap-2 font-semibold min-w-0">
         <Loader2 class="w-4 h-4 text-brand-purple animate-spin shrink-0" />
-        <span>{{ project.projectOpenMessage || 'Opening project…' }}</span>
+        <span class="truncate">{{ project.projectOpenMessage || 'Opening project…' }}</span>
       </div>
-      <span class="relative z-10 font-mono text-xs font-bold text-brand-purple tabular-nums">
+      <span class="relative z-10 font-mono text-xs font-bold text-brand-purple tabular-nums shrink-0">
         {{ Math.round(project.projectOpenProgress) }}%
       </span>
     </div>
@@ -438,11 +537,11 @@ onBeforeUnmount(() => {
     <!-- Invalid Project File Error Banner -->
     <div
       v-if="project.projectFileError"
-      class="mt-2.5 max-w-4xl mx-auto bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-red-800 titlebar-no-drag"
+      class="mt-2.5 max-w-4xl mx-auto bg-red-50 border border-red-200 rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-red-800 titlebar-no-drag"
     >
-      <div class="flex items-center gap-2 font-medium select-text">
+      <div class="flex items-center gap-2 font-medium select-text min-w-0">
         <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
-        <span>{{ project.projectFileError }}</span>
+        <span class="break-words">{{ project.projectFileError }}</span>
       </div>
       <Tooltip>
         <TooltipTrigger as-child>

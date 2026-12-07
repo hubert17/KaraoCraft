@@ -23,21 +23,21 @@ function openExternal(url: string) {
 
 <template>
   <Dialog :open="showAboutModal" @update:open="showAboutModal = $event">
-    <DialogContent class="sm:max-w-xl flex flex-col max-h-[85vh] overflow-hidden p-0 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0">
+    <DialogContent class="sm:max-w-xl flex flex-col max-h-[88dvh] sm:max-h-[85vh] overflow-hidden p-0 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0">
       <!-- Sticky Header -->
-      <DialogHeader class="shrink-0 px-7 pt-6 pb-4 pr-14 border-b border-slate-200 bg-white text-left gap-0">
+      <DialogHeader class="shrink-0 px-4 pt-5 pb-3.5 pr-12 sm:px-7 sm:pt-6 sm:pb-4 sm:pr-14 border-b border-slate-200 bg-white text-left gap-0">
         <div class="flex items-baseline gap-2">
-          <span class="text-4xl font-serif font-bold text-slate-900">𝄞</span>
-          <div>
-            <div class="flex items-center gap-2.5">
-              <DialogTitle class="text-3xl font-script italic font-bold text-slate-900 leading-none">
+          <span class="text-3xl sm:text-4xl font-serif font-bold text-slate-900">𝄞</span>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+              <DialogTitle class="text-2xl sm:text-3xl font-script italic font-bold text-slate-900 leading-none">
                 KaraoCraft
               </DialogTitle>
               <span class="text-xs font-bold uppercase tracking-wider bg-purple-100 text-brand-purple px-2.5 py-0.5 rounded-full">
                 v{{ appVersion }}
               </span>
             </div>
-            <DialogDescription class="text-sm text-slate-500 mt-1">
+            <DialogDescription class="text-xs sm:text-sm text-slate-500 mt-1">
               macOS Desktop &amp; Self-Hosted Web Karaoke Studio · AI Phonetic Lyrics Aligner
             </DialogDescription>
           </div>
@@ -45,10 +45,10 @@ function openExternal(url: string) {
       </DialogHeader>
 
       <!-- Scrollable Body -->
-      <div class="flex-1 min-h-0 overflow-y-auto px-7 py-5 space-y-5">
+      <div class="flex-1 min-h-0 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5 space-y-4 sm:space-y-5">
         <!-- Creator & GitHub Repo -->
-        <div class="bg-purple-50/70 border border-purple-200/80 rounded-xl p-4 flex items-center justify-between gap-4">
-          <div>
+        <div class="bg-purple-50/70 border border-purple-200/80 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div class="min-w-0">
             <div class="text-xs font-bold uppercase tracking-wider text-brand-purple flex items-center gap-1">
               <Heart class="w-3.5 h-3.5 fill-current" />
               <span>Created &amp; Maintained By</span>
@@ -61,7 +61,7 @@ function openExternal(url: string) {
           <Button
             type="button"
             @click="openExternal(REPO_URL)"
-            class="shrink-0 bg-brand-purple hover:bg-brand-purpleHover text-white text-sm font-semibold px-4 py-2 h-auto rounded-xl shadow-xs"
+            class="w-full sm:w-auto justify-center shrink-0 bg-brand-purple hover:bg-brand-purpleHover text-white text-sm font-semibold px-4 py-2 h-auto rounded-xl shadow-xs"
           >
             <span>GitHub Repository</span>
             <ExternalLink class="w-4 h-4" />
@@ -139,8 +139,8 @@ function openExternal(url: string) {
       </div>
 
       <!-- Sticky Footer -->
-      <DialogFooter class="shrink-0 px-7 py-4 border-t border-slate-200 bg-slate-50/70 flex-row items-center justify-between sm:justify-between text-xs text-slate-500">
-        <div class="flex items-center gap-3">
+      <DialogFooter class="shrink-0 px-4 py-3.5 sm:px-7 sm:py-4 border-t border-slate-200 bg-slate-50/70 flex-row flex-wrap items-center justify-between sm:justify-between gap-2.5 text-xs text-slate-500">
+        <div class="flex flex-wrap items-center gap-3">
           <button
             type="button"
             @click="openExternal(REPO_URL)"

@@ -18,7 +18,7 @@ function formatClock(sec: number): string {
 </script>
 
 <template>
-  <div class="flex items-center gap-3">
+  <div class="flex items-center gap-2 sm:gap-3">
     <Tooltip>
       <TooltipTrigger as-child>
         <button
@@ -42,10 +42,10 @@ function formatClock(sec: number): string {
       step="0.05"
       :value="project.currentTime"
       @input="project.seekAudio(Number(($event.target as HTMLInputElement).value))"
-      class="flex-1 h-2 rounded-lg accent-brand-purple cursor-pointer"
+      class="flex-1 min-w-0 h-2 rounded-lg accent-brand-purple cursor-pointer"
     />
 
-    <span class="font-mono text-base font-semibold text-slate-700 min-w-[100px] text-right">
+    <span class="font-mono text-xs sm:text-base font-semibold text-slate-700 min-w-[78px] sm:min-w-[100px] text-right tabular-nums shrink-0">
       {{ formatClock(project.currentTime) }} / {{ formatClock(project.duration) }}
     </span>
   </div>

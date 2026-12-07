@@ -241,15 +241,15 @@ function onSplitScroll(sourceIdx: number) {
 </script>
 
 <template>
-  <div class="h-full overflow-hidden bg-white px-8 py-5 flex flex-col">
+  <div class="h-full overflow-y-auto lg:overflow-hidden bg-white px-4 py-4 sm:px-6 lg:px-8 lg:py-5 flex flex-col">
     <div
-      class="w-full flex-1 min-h-0 flex flex-col gap-3.5 transition-all"
+      class="w-full min-h-full lg:h-full lg:flex-1 lg:min-h-0 flex flex-col gap-3.5 transition-all"
       :class="isSplitActive ? 'max-w-full' : 'max-w-4xl'"
     >
       <!-- Lyrics / Vocal Changed Banner -->
       <div
         v-if="project.lyricsModifiedSinceSync || project.isBusySubmitting"
-        class="shrink-0 bg-amber-50 border border-amber-300 rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-4"
+        class="shrink-0 bg-amber-50 border border-amber-300 rounded-2xl px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
       >
         <div class="text-sm sm:text-base text-amber-950">
           <template v-if="project.anyTrackNeedsStemSeparation">
@@ -284,7 +284,7 @@ function onSplitScroll(sourceIdx: number) {
       </div>
 
       <!-- Title & Artist Row -->
-      <div :class="isSplitActive ? 'shrink-0 grid grid-cols-2 gap-4' : 'shrink-0 flex flex-col gap-3'">
+      <div :class="isSplitActive ? 'shrink-0 grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4' : 'shrink-0 flex flex-col gap-3'">
         <div>
           <label
             for="basics-title"
@@ -366,7 +366,7 @@ function onSplitScroll(sourceIdx: number) {
             >
               <GripVertical
                 v-if="project.tracks.length > 1 && editingTabIdx !== idx"
-                class="w-3.5 h-3.5 text-slate-400 shrink-0 -ml-1"
+                class="w-3.5 h-3.5 text-slate-400 shrink-0 -ml-1 touch-none"
               />
               <span
                 class="w-2.5 h-2.5 rounded-full shrink-0"
@@ -408,7 +408,12 @@ function onSplitScroll(sourceIdx: number) {
                 <button
                   type="button"
                   @click.stop="startRenameTab(idx)"
-                  class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-700 transition-opacity cursor-pointer"
+                  class="text-slate-400 hover:text-slate-700 transition-opacity cursor-pointer"
+                  :class="
+                    isSplitActive || project.activeLyricsTabIndex === idx
+                      ? 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100'
+                      : 'opacity-0 group-hover:opacity-100'
+                  "
                   title="Rename tab"
                 >
                   <Pencil class="w-3 h-3" />
@@ -453,7 +458,7 @@ function onSplitScroll(sourceIdx: number) {
             v-if="isSplitActive"
             type="button"
             @click="project.syncSplitScroll = !project.syncSplitScroll"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer"
+            class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer"
             :class="
               project.syncSplitScroll
                 ? 'bg-sky-50 border-sky-300 text-sky-900'
@@ -499,7 +504,7 @@ function onSplitScroll(sourceIdx: number) {
       <!-- FULL VIEW (Single active tab) -->
       <div v-if="!isSplitActive" class="flex-1 min-h-0 flex flex-col gap-3">
         <!-- Vocal Stem Row INSIDE the tab, just above the lyrics box -->
-        <div class="shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div class="text-sm sm:text-base text-slate-700 min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-semibold text-slate-900">Vocal Stem:</span>
@@ -548,7 +553,7 @@ function onSplitScroll(sourceIdx: number) {
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
             <!-- Paired vs Duet Mode Pill (Non-primary tabs) -->
             <div
               v-if="!activeTrack.isPrimary"
@@ -584,7 +589,7 @@ function onSplitScroll(sourceIdx: number) {
             <button
               type="button"
               @click="handleBrowseTrackVocal(project.activeLyricsTabIndex)"
-              class="inline-flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-sm px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center flex-1 sm:flex-initial gap-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-sm px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
             >
               <Upload class="w-4 h-4" />
               <span>
@@ -696,7 +701,7 @@ function onSplitScroll(sourceIdx: number) {
                   ? 'Enter matching lyrics line-by-line (use - on a line to leave a slot blank)...'
                   : 'Enter duet lyrics for this singer...'
             "
-            class="flex-1 min-h-[120px] w-full rounded-xl border border-slate-400 bg-white p-4 text-lg font-mono leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none"
+            class="flex-1 min-h-[260px] lg:min-h-[120px] w-full rounded-xl border border-slate-400 bg-white p-3 sm:p-4 text-base lg:text-lg font-mono leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none"
           ></textarea>
         </div>
       </div>
@@ -704,13 +709,13 @@ function onSplitScroll(sourceIdx: number) {
       <!-- SPLIT VIEW (Side-by-side 2 or 3 columns in exact dragged order) -->
       <div
         v-else
-        class="flex-1 min-h-0 grid gap-3"
-        :class="project.tracks.length === 2 ? 'grid-cols-2' : 'grid-cols-3'"
+        class="md:flex-1 md:min-h-0 grid gap-3 pb-4 lg:pb-0"
+        :class="project.tracks.length === 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 md:grid-cols-3'"
       >
         <div
           v-for="(tr, idx) in project.tracks"
           :key="`split-${tr.id}`"
-          class="min-h-0 flex flex-col border border-slate-300 rounded-2xl bg-white overflow-hidden shadow-2xs"
+          class="h-[280px] sm:h-[320px] md:h-auto md:min-h-0 flex flex-col border border-slate-300 rounded-2xl bg-white overflow-hidden shadow-2xs"
         >
           <!-- Column Header -->
           <div class="shrink-0 bg-slate-50 border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2">

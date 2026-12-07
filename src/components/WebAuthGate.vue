@@ -40,22 +40,22 @@ async function handleUnlock() {
 </script>
 
 <template>
-  <div class="min-h-screen w-screen bg-slate-50 flex flex-col items-center justify-center p-6">
+  <div class="min-h-dvh w-full bg-slate-50 flex flex-col items-center justify-center p-4 sm:p-6">
     <div class="w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-card overflow-hidden">
       <div class="musical-staff-bg py-5 px-6 border-b border-slate-200 flex items-center justify-center">
         <div class="bg-white/95 px-6 py-1 rounded-full flex items-baseline gap-1.5 shadow-xs">
-          <span class="text-4xl font-serif font-bold text-slate-900">𝄞</span>
-          <span class="text-4xl font-script italic font-bold text-slate-900">KaraoCraft</span>
+          <span class="text-3xl sm:text-4xl font-serif font-bold text-slate-900">𝄞</span>
+          <span class="text-3xl sm:text-4xl font-script italic font-bold text-slate-900">KaraoCraft</span>
         </div>
       </div>
 
-      <form @submit.prevent="handleUnlock" class="px-8 py-7 space-y-5 text-center">
+      <form @submit.prevent="handleUnlock" class="px-5 py-6 sm:px-8 sm:py-7 space-y-5 text-center">
         <div class="space-y-1.5 flex flex-col items-center">
           <div class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-purple-50 text-brand-purple mb-0.5">
             <Lock class="w-5 h-5" />
           </div>
           <h1 class="text-2xl font-bold text-slate-900">Studio Access Locked</h1>
-          <p class="text-sm text-slate-500 whitespace-nowrap">
+          <p class="text-sm text-slate-500">
             Enter the access passcode shown in KaraoCraft on the host Mac.
           </p>
         </div>

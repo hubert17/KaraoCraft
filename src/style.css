@@ -169,3 +169,24 @@ input[type="color"].clean-swatch::-webkit-color-swatch {
 .titlebar-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Mobile & Touch Responsive Helpers */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+@media (pointer: coarse) {
+  .touch-hit-expand::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}

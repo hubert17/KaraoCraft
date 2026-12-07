@@ -23,6 +23,10 @@ let resizeObserver: ResizeObserver | null = null;
 function recalcPreviewHeight() {
   if (!pageRef.value || !belowVideoRef.value) return;
   const pageH = pageRef.value.clientHeight;
+  if (window.innerWidth < 1024) {
+    previewMaxHeightPx.value = Math.min(260, Math.max(165, Math.floor(pageH * 0.36)));
+    return;
+  }
   const belowH = belowVideoRef.value.offsetHeight;
   // Account for vertical padding (py-5 -> 40px) + gap between preview & bottom controls (20px)
   const available = pageH - belowH - 60;
@@ -106,8 +110,8 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
 </script>
 
 <template>
-  <div ref="pageRef" class="h-full overflow-y-auto bg-white px-8 py-5">
-    <div class="max-w-5xl mx-auto flex flex-col gap-5">
+  <div ref="pageRef" class="h-full overflow-y-auto bg-white px-4 py-4 sm:px-6 lg:px-8 lg:py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+    <div class="max-w-5xl mx-auto flex flex-col gap-4 lg:gap-5">
       <!-- Top Interactive Preview Stage (scales proportionally with available window height) -->
       <div class="flex flex-col items-center">
         <KaraokeRenderer :editable-box="true" :max-height-px="previewMaxHeightPx" />
@@ -116,7 +120,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
       <!-- Controls & Options Cards (kept visible below the dynamically resized video panel) -->
       <div ref="belowVideoRef" class="space-y-4">
         <!-- H-Center & V-Center Checkboxes (Slides 3, 4, 5) -->
-        <div class="flex flex-wrap items-center justify-center gap-6 text-base font-semibold text-slate-800">
+        <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm sm:text-base font-semibold text-slate-800">
           <label class="inline-flex items-center gap-2 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -137,16 +141,16 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
             <span>V-Center</span>
           </label>
 
-          <span class="text-sm font-normal text-slate-500">
+          <span class="text-xs sm:text-sm font-normal text-slate-500 text-center">
             Drag the 4 white circles on the preview screen to adjust lyrics width & line spacing
           </span>
         </div>
 
         <!-- Streamlined Single-View Options Cards (Combining Video, Text & Frames!) -->
-        <div class="border border-slate-200 rounded-2xl bg-slate-50/60 p-5">
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div class="border border-slate-200 rounded-2xl bg-slate-50/60 p-3.5 sm:p-5">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
             <!-- Card 1: Screen & Frame Layout -->
-            <div class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-5 space-y-5">
+            <div class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-4 lg:p-5 space-y-4 lg:space-y-5">
               <h3 class="text-lg font-bold text-slate-900 border-b border-slate-100 pb-2">
                 Screen & Frames
               </h3>
@@ -225,15 +229,15 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 id="opt-bg-color"
                 v-model="project.options.bgColor"
                 type="color"
-                class="clean-swatch w-28 h-10"
+                class="clean-swatch w-24 sm:w-28 h-10"
               />
             </div>
           </div>
 
           <!-- Card 2: Text Size & Typography -->
           <div
-            class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-5"
-            :class="project.tracks.length <= 1 ? 'space-y-3.5' : 'space-y-5'"
+            class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-4 lg:p-5"
+            :class="project.tracks.length <= 1 ? 'space-y-3.5' : 'space-y-4 lg:space-y-5'"
           >
             <h3 class="text-lg font-bold text-slate-900 border-b border-slate-100 pb-2">
               Typography
@@ -338,7 +342,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
               >
                 <SelectTrigger
                   aria-label="Karaoke Font"
-                  class="h-10 w-[180px] rounded-xl border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 cursor-pointer"
+                  class="h-10 w-[160px] sm:w-[180px] rounded-xl border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 cursor-pointer"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -358,7 +362,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
           </div>
 
           <!-- Card 3: Karaoke Colors & Presets -->
-          <div class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-5 space-y-4">
+          <div class="bg-white rounded-2xl shadow-card border border-slate-200/90 p-4 lg:p-5 space-y-4 md:col-span-2 lg:col-span-1">
             <div class="flex items-center justify-between border-b border-slate-100 pb-2">
               <h3 class="text-lg font-bold text-slate-900">Colors</h3>
               <div class="flex items-center gap-1.5">
@@ -404,7 +408,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 id="opt-active-color"
                 v-model="project.options.activeColor"
                 type="color"
-                class="clean-swatch w-28 h-9"
+                class="clean-swatch w-24 sm:w-28 h-9"
               />
               <input
                 v-else
@@ -416,7 +420,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                   })
                 "
                 type="color"
-                class="clean-swatch w-28 h-9"
+                class="clean-swatch w-24 sm:w-28 h-9"
               />
             </div>
 
@@ -428,7 +432,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 id="opt-base-color"
                 v-model="project.options.unsungColor"
                 type="color"
-                class="clean-swatch w-28 h-9"
+                class="clean-swatch w-24 sm:w-28 h-9"
               />
             </div>
 
@@ -440,7 +444,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
                 id="opt-outline-color"
                 v-model="project.options.outlineColor"
                 type="color"
-                class="clean-swatch w-28 h-9"
+                class="clean-swatch w-24 sm:w-28 h-9"
               />
             </div>
           </div>
@@ -449,7 +453,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
         <!-- Per-Track Styling Bar (visible when 2 or 3 lyrics tabs exist) -->
         <div
           v-if="project.tracks.length > 1"
-          class="mt-4 bg-white rounded-2xl shadow-card border border-slate-200/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          class="mt-4 bg-white rounded-2xl shadow-card border border-slate-200/90 px-3 py-3 sm:px-4 flex flex-wrap items-center justify-between gap-3"
         >
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="text-xs font-bold uppercase tracking-wider text-slate-500 mr-1">
@@ -485,7 +489,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
             </button>
 
             <!-- Track Font Selector next to Lyrics pills -->
-            <div class="ml-2 pl-2.5 border-l border-slate-200 flex items-center gap-2">
+            <div class="sm:ml-2 sm:pl-2.5 sm:border-l sm:border-slate-200 flex items-center gap-2">
               <span class="text-xs font-semibold text-slate-600">Font:</span>
               <Select
                 :model-value="normalizeKaraokeFont(project.tracks[getSafeColorTabIdx()]?.style.fontFamily)"
@@ -497,7 +501,7 @@ function applyPreset(preset: 'croonify' | 'gold' | 'magenta' | 'emerald' | 'crim
               >
                 <SelectTrigger
                   aria-label="Track Karaoke Font"
-                  class="h-8 min-w-[175px] rounded-lg border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 cursor-pointer"
+                  class="h-8 min-w-[155px] sm:min-w-[175px] rounded-lg border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 cursor-pointer"
                 >
                   <SelectValue />
                 </SelectTrigger>

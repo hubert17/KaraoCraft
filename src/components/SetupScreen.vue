@@ -115,14 +115,14 @@ async function handleDrop(e: DragEvent) {
 </script>
 
 <template>
-  <div class="flex-1 overflow-y-auto bg-white px-8 py-5">
-    <div class="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:items-stretch">
+  <div class="flex-1 overflow-y-auto bg-white px-4 py-4 sm:px-6 lg:px-8 lg:py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+    <div class="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-8 lg:items-stretch">
       <!-- Left Column (50%): Step 1 (Select Vocal Stem) & Step 2 (Title & Artist) -->
       <div class="flex flex-col justify-between gap-5">
         <!-- 1. Select Song Audio -->
         <section>
           <div class="text-center mb-2">
-            <h2 class="text-2xl font-bold text-slate-900">1. Select Song Audio</h2>
+            <h2 class="text-xl sm:text-2xl font-bold text-slate-900">1. Select Song Audio</h2>
             <p class="text-sm font-medium text-slate-700 mt-0.5">
               Drop a full song or isolated vocal stem
             </p>
@@ -224,7 +224,7 @@ async function handleDrop(e: DragEvent) {
               v-else-if="project.needsStemSeparation"
               class="mt-3 bg-purple-50/75 border border-purple-200/90 rounded-xl p-3 space-y-2.5"
             >
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <Music class="w-3.5 h-3.5 text-brand-purple shrink-0" />
                   <span>
@@ -246,7 +246,7 @@ async function handleDrop(e: DragEvent) {
               </div>
 
               <!-- FAST / MAX Segmented Toggle (narrower FAST, wider MAX so both stay cleanly on 2 lines) -->
-              <div class="grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-2">
+              <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-2">
                 <button
                   type="button"
                   :disabled="project.isBusySubmitting"
@@ -298,7 +298,7 @@ async function handleDrop(e: DragEvent) {
             <!-- State C: Isolated Vocal Detected (or separation skipped) -->
             <div
               v-else
-              class="mt-3 bg-emerald-50/80 border border-emerald-200/90 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+              class="mt-3 bg-emerald-50/80 border border-emerald-200/90 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
             >
               <div class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
                 <Mic class="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -333,7 +333,7 @@ async function handleDrop(e: DragEvent) {
         <!-- 2. Add Title & Artist -->
         <section>
           <div class="text-center mb-2">
-            <h2 class="text-2xl font-bold text-slate-900">2. Add Title &amp; Artist</h2>
+            <h2 class="text-xl sm:text-2xl font-bold text-slate-900">2. Add Title &amp; Artist</h2>
           </div>
 
           <div class="bg-white rounded-3xl shadow-card border border-slate-200/90 p-5 space-y-3.5">
@@ -371,15 +371,15 @@ async function handleDrop(e: DragEvent) {
       <!-- Right Column (50%): Step 3 (Paste Lyrics + Submit aligned with left column bottom) -->
       <div class="flex flex-col justify-between">
         <div class="text-center mb-2">
-          <h2 class="text-2xl font-bold text-slate-900">3. Paste Lyrics</h2>
+          <h2 class="text-xl sm:text-2xl font-bold text-slate-900">3. Paste Lyrics</h2>
           <p class="text-sm font-medium text-slate-700 mt-0.5">
             *Do NOT forget lyrics that repeat
           </p>
         </div>
 
         <div class="bg-white rounded-3xl shadow-card border border-slate-200/90 p-4 flex-1 flex flex-col">
-          <div class="flex items-center justify-between gap-2 mb-2.5">
-            <span class="text-xs font-medium text-slate-500 whitespace-nowrap truncate">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <span class="text-xs font-medium text-slate-500 sm:whitespace-nowrap sm:truncate">
               Blank lines separate karaoke screen frames
             </span>
 
@@ -391,7 +391,7 @@ async function handleDrop(e: DragEvent) {
                   :disabled="project.isBusySubmitting"
                   @click="project.toSentenceCaseLyrics()"
                   aria-label="Sentence case"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
+                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-2 sm:p-1.5 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <CaseSensitive class="w-4 h-4" />
                 </button>
@@ -409,7 +409,7 @@ async function handleDrop(e: DragEvent) {
                   :disabled="project.isBusySubmitting"
                   @click="project.toUpperCaseLyrics()"
                   aria-label="Uppercase"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
+                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-2 sm:p-1.5 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <CaseUpper class="w-4 h-4" />
                 </button>
@@ -427,7 +427,7 @@ async function handleDrop(e: DragEvent) {
                   :disabled="project.isBusySubmitting"
                   @click="project.stripSectionHeaders()"
                   aria-label="Remove [Tags]"
-                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
+                  class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-2 sm:p-1.5 rounded-lg transition-colors disabled:opacity-50"
                 >
                   <Eraser class="w-4 h-4" />
                 </button>
@@ -445,7 +445,7 @@ async function handleDrop(e: DragEvent) {
             :disabled="project.isBusySubmitting"
             rows="10"
             placeholder="Paste full song lyrics here (one phrase per line, blank line between verses)..."
-            class="w-full flex-1 rounded-xl border border-slate-300 bg-white p-3.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none min-h-[235px] disabled:opacity-60"
+            class="w-full flex-1 rounded-xl border border-slate-300 bg-white p-3.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none min-h-[200px] sm:min-h-[235px] disabled:opacity-60"
           ></textarea>
         </div>
 
@@ -491,7 +491,7 @@ async function handleDrop(e: DragEvent) {
             </span>
           </button>
           <p
-            class="text-center text-xs text-slate-500 mt-1.5 whitespace-nowrap truncate"
+            class="text-center text-xs text-slate-500 mt-1.5 sm:whitespace-nowrap sm:truncate"
             :class="!project.vocalFile || !project.rawLyrics.trim() ? 'opacity-100' : 'opacity-0 select-none'"
           >
             Select a song or vocal audio file and paste lyrics above to continue.

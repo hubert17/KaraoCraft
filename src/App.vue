@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
   <TooltipProvider :delay-duration="300">
     <WebAuthGate v-if="showWebAuthGate" @unlocked="onWebUnlocked" />
 
-    <div v-else class="h-screen w-screen flex flex-col bg-white text-slate-900 overflow-hidden">
+    <div v-else class="h-dvh w-full flex flex-col bg-white text-slate-900 overflow-hidden">
       <!-- Top Musical Staff Header -->
       <HeaderBar />
 
@@ -126,10 +126,10 @@ onBeforeUnmount(() => {
       <SetupScreen v-if="project.screen === 'setup'" />
 
       <!-- Screen 1: Croonify-Inspired 6-Tab Editor Workspace (Slides 2–7) -->
-      <div v-else class="flex-1 flex overflow-hidden">
+      <div v-else class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         <EditorSidebar />
 
-        <main class="flex-1 min-w-0 overflow-hidden bg-white">
+        <main class="flex-1 min-w-0 min-h-0 overflow-hidden bg-white">
           <BasicsPage v-if="project.activeTab === 'basics'" />
           <OptionsPage v-else-if="project.activeTab === 'options'" />
           <TimingsEditor v-else-if="project.activeTab === 'line-timings'" mode="line" />
