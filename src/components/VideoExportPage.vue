@@ -220,10 +220,10 @@ function onBgImageSelect(e: Event) {
 </script>
 
 <template>
-  <div ref="pageRef" class="h-full overflow-y-auto bg-white px-4 py-4 sm:px-6 lg:px-8 lg:py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+  <div ref="pageRef" class="h-full overflow-y-auto bg-background px-4 py-4 sm:px-6 lg:px-8 lg:py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
     <div class="max-w-5xl mx-auto space-y-4">
       <!-- 1. Live Synchronized Karaoke Video Player -->
-      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 sm:p-4 flex flex-col items-center">
+      <div class="bg-surface-subtle border border-border rounded-2xl p-3 sm:p-4 flex flex-col items-center">
         <KaraokeRenderer :editable-box="false" :max-height-px="previewMaxHeightPx" />
 
         <!-- Player Scrubber & Transport Controls (isolated from form to avoid 60Hz re-renders) -->
@@ -234,7 +234,7 @@ function onBgImageSelect(e: Event) {
           <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
             <!-- Full Lyrics Time Offset (-2.0s to +2.0s in 0.5s steps) -->
             <div class="flex items-center gap-1.5">
-              <label for="lyrics-offset-select" class="text-sm font-semibold text-slate-600">
+              <label for="lyrics-offset-select" class="text-sm font-semibold text-ink-secondary">
                 Lyrics Offset:
               </label>
               <Tooltip>
@@ -246,7 +246,7 @@ function onBgImageSelect(e: Event) {
                     >
                       <SelectTrigger
                         id="lyrics-offset-select"
-                        class="h-9 w-[88px] rounded-lg border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 hover:border-slate-400 cursor-pointer"
+                        class="h-9 w-[88px] rounded-lg border-input bg-surface-input px-2.5 text-sm font-semibold text-foreground hover:border-muted-foreground cursor-pointer"
                       >
                         <SelectValue>{{ compactOffsetLabel }}</SelectValue>
                       </SelectTrigger>
@@ -267,9 +267,9 @@ function onBgImageSelect(e: Event) {
               </Tooltip>
             </div>
 
-            <div class="hidden sm:block h-5 w-px bg-slate-300 mx-1.5"></div>
+            <div class="hidden sm:block h-5 w-px bg-input mx-1.5"></div>
 
-            <span class="text-xs sm:text-sm font-semibold text-slate-600 mr-1">Preview Audio:</span>
+            <span class="text-xs sm:text-sm font-semibold text-ink-secondary mr-1">Preview Audio:</span>
 
             <!-- Instrumental Only -->
             <Tooltip>
@@ -283,7 +283,7 @@ function onBgImageSelect(e: Event) {
                     :class="
                       project.mixMode === 'instrumental' && project.instrumentalFile
                         ? 'bg-brand-purple text-white shadow-sm'
-                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : 'bg-card border border-input text-ink-secondary hover:bg-surface-hover'
                     "
                     aria-label="Instrumental Only"
                   >
@@ -318,7 +318,7 @@ function onBgImageSelect(e: Event) {
                     :class="
                       project.mixMode === 'melody' && project.instrumentalFile && project.melodyGuideFile
                         ? 'bg-brand-purple text-white shadow-sm'
-                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : 'bg-card border border-input text-ink-secondary hover:bg-surface-hover'
                     "
                     aria-label="Melody Guide Mix"
                   >
@@ -352,7 +352,7 @@ function onBgImageSelect(e: Event) {
                     :class="
                       project.mixMode === 'mix' && project.instrumentalFile
                         ? 'bg-brand-purple text-white shadow-sm'
-                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : 'bg-card border border-input text-ink-secondary hover:bg-surface-hover'
                     "
                     aria-label="Guide Mix (Both)"
                   >
@@ -379,7 +379,7 @@ function onBgImageSelect(e: Event) {
                   :class="
                     project.mixMode === 'vocal' || !project.instrumentalFile
                       ? 'bg-brand-purple text-white shadow-sm'
-                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'bg-card border border-input text-ink-secondary hover:bg-surface-hover'
                   "
                   aria-label="Vocal Stem Only"
                 >
@@ -389,7 +389,7 @@ function onBgImageSelect(e: Event) {
               <TooltipContent>Vocal Stem Only</TooltipContent>
             </Tooltip>
 
-            <div class="hidden sm:block h-5 w-px bg-slate-300 mx-1.5"></div>
+            <div class="hidden sm:block h-5 w-px bg-input mx-1.5"></div>
 
             <!-- Hidden file input fallback for browser mode -->
             <input
@@ -410,7 +410,7 @@ function onBgImageSelect(e: Event) {
                   :class="
                     project.bgImageDataUrl
                       ? 'bg-brand-purple text-white shadow-sm'
-                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'bg-card border border-input text-ink-secondary hover:bg-surface-hover'
                   "
                   aria-label="Add Image Background"
                 >
@@ -432,7 +432,7 @@ function onBgImageSelect(e: Event) {
                 <button
                   type="button"
                   @click="project.selectBgImageFile(null)"
-                  class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg bg-white border border-slate-300 text-slate-500 hover:text-red-600 hover:border-red-300 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
+                  class="w-10 h-10 sm:w-9 sm:h-9 rounded-lg bg-card border border-input text-muted-foreground hover:text-tint-red-icon hover:border-tint-red-border hover:bg-tint-red flex items-center justify-center transition-colors cursor-pointer"
                   aria-label="Remove Image Background"
                 >
                   <X class="w-4 h-4" />
@@ -447,10 +447,10 @@ function onBgImageSelect(e: Event) {
       <!-- 2. Backing Track & Export Cards -->
       <div ref="bottomCardsRef" class="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5">
         <!-- Attach Instrumental, Backing Vocals & Melody Guide + Gain Panel -->
-        <div class="lg:col-span-5 bg-white rounded-2xl shadow-card border border-slate-200 p-4 sm:p-5 flex flex-col justify-start gap-3">
+        <div class="lg:col-span-5 bg-card rounded-2xl shadow-card border border-border p-4 sm:p-5 flex flex-col justify-start gap-3">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 text-lg font-bold text-slate-900">
-              <Music class="w-5 h-5 text-brand-purple" />
+            <div class="flex items-center gap-2 text-lg font-bold text-foreground">
+              <Music class="w-5 h-5 text-brand-ink" />
               <h3>Karaoke Backing Track</h3>
             </div>
 
@@ -464,8 +464,8 @@ function onBgImageSelect(e: Event) {
                 backingPanelMode === 'gain'
                   ? 'bg-brand-purple text-white shadow-sm'
                   : hasActiveGain
-                    ? 'bg-purple-50 text-brand-purple border border-purple-300 hover:bg-purple-100'
-                    : 'bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200/70'
+                    ? 'bg-tint-purple text-brand-ink border border-tint-purple-border hover:bg-tint-purple-hover'
+                    : 'bg-surface-well text-ink-secondary border border-border hover:bg-surface-well-hover'
               "
               :title="
                 backingPanelMode === 'gain'
@@ -477,7 +477,7 @@ function onBgImageSelect(e: Event) {
               <span>Gain</span>
               <span
                 v-if="hasActiveGain && backingPanelMode !== 'gain'"
-                class="w-1.5 h-1.5 rounded-full bg-brand-purple"
+                class="w-1.5 h-1.5 rounded-full bg-brand-ink"
               ></span>
             </button>
           </div>
@@ -504,22 +504,22 @@ function onBgImageSelect(e: Event) {
               <template v-if="project.instrumentalFile">
                 <!-- Instrumental Stem Pill -->
                 <div
-                  class="bg-emerald-50 border border-emerald-300 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                  class="bg-tint-emerald border border-tint-emerald-border rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
-                      <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                      <span class="text-[11px] font-bold uppercase tracking-wider text-tint-emerald-fg">
                         Instrumental
                       </span>
                       <span
                         v-if="Math.abs(project.instrumentalGainDb) >= 0.05"
-                        class="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-200/70 text-emerald-900"
+                        class="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-tint-emerald-hover text-tint-emerald-strong"
                       >
                         {{ formatDb(project.instrumentalGainDb) }}
                       </span>
                     </div>
                     <div
-                      class="text-sm font-semibold text-slate-900 truncate"
+                      class="text-sm font-semibold text-foreground truncate"
                       :title="project.instrumentalFilePath || project.instrumentalFileName"
                     >
                       {{ project.instrumentalFileName }}
@@ -529,7 +529,7 @@ function onBgImageSelect(e: Event) {
                     <button
                       type="button"
                       @click="handleBrowseInstrumental"
-                      class="px-2 py-1 rounded-md text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+                      class="px-2 py-1 rounded-md text-xs font-semibold text-tint-emerald-fg hover:bg-tint-emerald-hover transition-colors cursor-pointer"
                       title="Change Instrumental Track"
                     >
                       Change
@@ -537,7 +537,7 @@ function onBgImageSelect(e: Event) {
                     <button
                       type="button"
                       @click="project.selectInstrumentalFile(null)"
-                      class="p-1 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      class="p-1 rounded-lg text-muted-foreground hover:text-tint-red-icon hover:bg-tint-red transition-colors cursor-pointer"
                       title="Remove Instrumental Track"
                     >
                       <X class="w-4 h-4" />
@@ -548,28 +548,28 @@ function onBgImageSelect(e: Event) {
                 <!-- Optional Backing Vocals Pill -->
                 <div
                   v-if="project.backingVocalFile"
-                  class="bg-purple-50/70 border border-purple-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                  class="bg-tint-purple border border-tint-purple-border rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                 >
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
-                      <span class="text-[11px] font-bold uppercase tracking-wider text-brand-purple">
+                      <span class="text-[11px] font-bold uppercase tracking-wider text-brand-ink">
                         Backing Vocals
                       </span>
                       <span
                         v-if="project.backingVocalAutoDetected"
-                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-purple-200/70 text-purple-900"
+                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-tint-purple-hover text-tint-purple-fg"
                       >
                         Auto
                       </span>
                       <span
                         v-if="Math.abs(project.backingVocalGainDb) >= 0.05"
-                        class="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-200/70 text-purple-900"
+                        class="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-tint-purple-hover text-tint-purple-fg"
                       >
                         {{ formatDb(project.backingVocalGainDb) }}
                       </span>
                     </div>
                     <div
-                      class="text-sm font-semibold text-slate-900 truncate"
+                      class="text-sm font-semibold text-foreground truncate"
                       :title="project.backingVocalFilePath || project.backingVocalFileName"
                     >
                       {{ project.backingVocalFileName }}
@@ -579,7 +579,7 @@ function onBgImageSelect(e: Event) {
                     <button
                       type="button"
                       @click="handleBrowseBackingVocal"
-                      class="px-2 py-1 rounded-md text-xs font-semibold text-brand-purple hover:bg-purple-100 transition-colors cursor-pointer"
+                      class="px-2 py-1 rounded-md text-xs font-semibold text-brand-ink hover:bg-tint-purple-hover transition-colors cursor-pointer"
                       title="Change Backing Vocals Stem"
                     >
                       Change
@@ -587,7 +587,7 @@ function onBgImageSelect(e: Event) {
                     <button
                       type="button"
                       @click="project.selectBackingVocalFile(null)"
-                      class="p-1 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      class="p-1 rounded-lg text-muted-foreground hover:text-tint-red-icon hover:bg-tint-red transition-colors cursor-pointer"
                       title="Remove Backing Vocals Stem"
                     >
                       <X class="w-4 h-4" />
@@ -600,7 +600,7 @@ function onBgImageSelect(e: Event) {
                   v-else
                   type="button"
                   @click="handleBrowseBackingVocal"
-                  class="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 hover:bg-purple-50/50 hover:border-purple-300 text-slate-600 hover:text-brand-purple font-semibold text-sm py-2 px-3 transition-colors cursor-pointer"
+                  class="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-input bg-surface-subtle hover:bg-tint-purple/60 hover:border-tint-purple-border text-ink-secondary hover:text-brand-ink font-semibold text-sm py-2 px-3 transition-colors cursor-pointer"
                 >
                   <Upload class="w-4 h-4" />
                   <span>+ Attach Backing Vocals (Optional)</span>
@@ -612,7 +612,7 @@ function onBgImageSelect(e: Event) {
                 v-else
                 type="button"
                 @click="handleBrowseInstrumental"
-                class="w-full inline-flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-purple-300 bg-purple-50/50 hover:bg-purple-50 text-brand-purple font-semibold text-base py-3 px-4 transition-colors cursor-pointer"
+                class="w-full inline-flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-tint-purple-border bg-tint-purple/60 hover:bg-tint-purple text-brand-ink font-semibold text-base py-3 px-4 transition-colors cursor-pointer"
               >
                 <Upload class="w-5 h-5" />
                 <span>+ Attach Instrumental Track</span>
@@ -629,10 +629,10 @@ function onBgImageSelect(e: Event) {
                     >
                       <SelectTrigger
                         aria-label="Melody Guide Instrument"
-                        class="w-full h-9 rounded-xl border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:border-purple-300 cursor-pointer"
+                        class="w-full h-9 rounded-xl border-input bg-surface-input px-3 text-sm font-semibold text-foreground hover:border-tint-purple-border cursor-pointer"
                       >
                         <div class="flex items-center gap-2 min-w-0">
-                          <AudioLines class="w-4 h-4 text-brand-purple shrink-0" />
+                          <AudioLines class="w-4 h-4 text-brand-ink shrink-0" />
                           <SelectValue />
                         </div>
                       </SelectTrigger>
@@ -646,7 +646,7 @@ function onBgImageSelect(e: Event) {
 
                   <span
                     v-if="project.isGeneratingMelodyGuide"
-                    class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-purple shrink-0"
+                    class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-ink shrink-0"
                   >
                     <Loader2 class="w-3.5 h-3.5 animate-spin" />
                     <span>Generating…</span>
@@ -654,7 +654,7 @@ function onBgImageSelect(e: Event) {
                   <Tooltip v-else-if="project.melodyGuideFile && project.melodyGuideStyle !== 'none'">
                     <TooltipTrigger as-child>
                       <span
-                        class="text-[11px] font-mono font-bold px-2 py-1 rounded-lg bg-purple-100 text-brand-purple shrink-0 cursor-default"
+                        class="text-[11px] font-mono font-bold px-2 py-1 rounded-lg bg-tint-purple text-brand-ink shrink-0 cursor-default"
                       >
                         {{ formatDb(project.melodyGuideGainDb) }}
                       </span>
@@ -665,7 +665,7 @@ function onBgImageSelect(e: Event) {
 
                 <div
                   v-if="project.melodyGuideError"
-                  class="bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs text-amber-950"
+                  class="bg-tint-amber border border-tint-amber-border rounded-lg px-2.5 py-1.5 text-xs text-tint-amber-fg"
                 >
                   {{ project.melodyGuideError }}
                 </div>
@@ -678,7 +678,7 @@ function onBgImageSelect(e: Event) {
             <!-- Instrumental Gain Slider (-6 dB to +6 dB) -->
             <div class="space-y-1.5">
               <div class="flex items-center justify-between">
-                <label class="text-xs font-bold uppercase tracking-wider text-slate-700">
+                <label class="text-xs font-bold uppercase tracking-wider text-ink-secondary">
                   Instrumental Gain
                 </label>
                 <Tooltip>
@@ -689,10 +689,10 @@ function onBgImageSelect(e: Event) {
                       class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
                       :class="
                         project.instrumentalGainDb >= 3
-                          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          ? 'bg-tint-amber text-tint-amber-fg hover:bg-tint-amber-hover'
                           : Math.abs(project.instrumentalGainDb) >= 0.05
-                            ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'bg-tint-purple text-brand-ink hover:bg-tint-purple-hover'
+                            : 'bg-surface-well text-muted-foreground hover:bg-surface-well-hover'
                       "
                     >
                       {{ formatDb(project.instrumentalGainDb) }}
@@ -715,18 +715,18 @@ function onBgImageSelect(e: Event) {
                 aria-label="Instrumental Gain"
                 @update:model-value="(vals) => { if (vals && vals.length > 0) onInstrumentalGainChange(vals[0]); }"
               />
-              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+              <div class="flex items-center justify-between text-[11px] font-mono text-ink-subtle">
                 <button
                   v-for="stop in [-6, -3, 0, 1, 3, 6]"
                   :key="stop"
                   type="button"
                   @click="project.setInstrumentalGainDb(stop)"
-                  class="px-1 rounded hover:text-brand-purple transition-colors cursor-pointer"
+                  class="px-1 rounded hover:text-brand-ink transition-colors cursor-pointer"
                   :class="
                     Math.abs(project.instrumentalGainDb - stop) < 0.05
                       ? stop >= 3
-                        ? 'text-amber-600 font-bold'
-                        : 'text-brand-purple font-bold'
+                        ? 'text-tint-amber-icon font-bold'
+                        : 'text-brand-ink font-bold'
                       : ''
                   "
                 >
@@ -738,7 +738,7 @@ function onBgImageSelect(e: Event) {
             <!-- Backing Vocals Gain Slider (-12 dB to +6 dB) -->
             <div class="space-y-1.5" :class="{ 'opacity-45': !project.backingVocalFile }">
               <div class="flex items-center justify-between">
-                <label class="text-xs font-bold uppercase tracking-wider text-slate-700">
+                <label class="text-xs font-bold uppercase tracking-wider text-ink-secondary">
                   Backing Vocals Gain
                 </label>
                 <Tooltip v-if="project.backingVocalFile">
@@ -749,10 +749,10 @@ function onBgImageSelect(e: Event) {
                       class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
                       :class="
                         project.backingVocalGainDb >= 3
-                          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          ? 'bg-tint-amber text-tint-amber-fg hover:bg-tint-amber-hover'
                           : Math.abs(project.backingVocalGainDb) >= 0.05
-                            ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'bg-tint-purple text-brand-ink hover:bg-tint-purple-hover'
+                            : 'bg-surface-well text-muted-foreground hover:bg-surface-well-hover'
                       "
                     >
                       {{ formatDb(project.backingVocalGainDb) }}
@@ -766,7 +766,7 @@ function onBgImageSelect(e: Event) {
                     }}
                   </TooltipContent>
                 </Tooltip>
-                <span v-else class="text-[11px] font-medium text-slate-400">Not attached</span>
+                <span v-else class="text-[11px] font-medium text-ink-subtle">Not attached</span>
               </div>
               <Slider
                 :model-value="[project.backingVocalGainDb]"
@@ -777,19 +777,19 @@ function onBgImageSelect(e: Event) {
                 aria-label="Backing Vocals Gain"
                 @update:model-value="(vals) => { if (vals && vals.length > 0) onBackingGainChange(vals[0]); }"
               />
-              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+              <div class="flex items-center justify-between text-[11px] font-mono text-ink-subtle">
                 <button
                   v-for="stop in [-12, -6, -3, 0, 3, 6]"
                   :key="stop"
                   type="button"
                   :disabled="!project.backingVocalFile"
                   @click="project.setBackingVocalGainDb(stop)"
-                  class="px-1 rounded hover:text-brand-purple transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  class="px-1 rounded hover:text-brand-ink transition-colors cursor-pointer disabled:cursor-not-allowed"
                   :class="
                     project.backingVocalFile && Math.abs(project.backingVocalGainDb - stop) < 0.05
                       ? stop >= 3
-                        ? 'text-amber-600 font-bold'
-                        : 'text-brand-purple font-bold'
+                        ? 'text-tint-amber-icon font-bold'
+                        : 'text-brand-ink font-bold'
                       : ''
                   "
                 >
@@ -806,7 +806,7 @@ function onBgImageSelect(e: Event) {
               }"
             >
               <div class="flex items-center justify-between">
-                <label class="text-xs font-bold uppercase tracking-wider text-slate-700">
+                <label class="text-xs font-bold uppercase tracking-wider text-ink-secondary">
                   Melody Guide Gain
                 </label>
                 <Tooltip v-if="project.melodyGuideFile && project.melodyGuideStyle !== 'none'">
@@ -817,10 +817,10 @@ function onBgImageSelect(e: Event) {
                       class="font-mono text-xs font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer"
                       :class="
                         project.melodyGuideGainDb >= 3
-                          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          ? 'bg-tint-amber text-tint-amber-fg hover:bg-tint-amber-hover'
                           : Math.abs(project.melodyGuideGainDb - -3) >= 0.05
-                            ? 'bg-purple-100 text-brand-purple hover:bg-purple-200'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'bg-tint-purple text-brand-ink hover:bg-tint-purple-hover'
+                            : 'bg-surface-well text-muted-foreground hover:bg-surface-well-hover'
                       "
                     >
                       {{ formatDb(project.melodyGuideGainDb) }}
@@ -828,7 +828,7 @@ function onBgImageSelect(e: Event) {
                   </TooltipTrigger>
                   <TooltipContent>Default subtle guide (-3 dB) · Click to reset</TooltipContent>
                 </Tooltip>
-                <span v-else class="text-[11px] font-medium text-slate-400">Off</span>
+                <span v-else class="text-[11px] font-medium text-ink-subtle">Off</span>
               </div>
               <Slider
                 :model-value="[project.melodyGuideGainDb]"
@@ -839,21 +839,21 @@ function onBgImageSelect(e: Event) {
                 aria-label="Melody Guide Gain"
                 @update:model-value="(vals) => { if (vals && vals.length > 0) onMelodyGainChange(vals[0]); }"
               />
-              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+              <div class="flex items-center justify-between text-[11px] font-mono text-ink-subtle">
                 <button
                   v-for="stop in [-9, -6, -3, 0, 3]"
                   :key="stop"
                   type="button"
                   :disabled="!project.melodyGuideFile || project.melodyGuideStyle === 'none'"
                   @click="project.setMelodyGuideGainDb(stop)"
-                  class="px-1 rounded hover:text-brand-purple transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  class="px-1 rounded hover:text-brand-ink transition-colors cursor-pointer disabled:cursor-not-allowed"
                   :class="
                     project.melodyGuideFile &&
                     project.melodyGuideStyle !== 'none' &&
                     Math.abs(project.melodyGuideGainDb - stop) < 0.05
                       ? stop >= 3
-                        ? 'text-amber-600 font-bold'
-                        : 'text-brand-purple font-bold'
+                        ? 'text-tint-amber-icon font-bold'
+                        : 'text-brand-ink font-bold'
                       : ''
                   "
                 >
@@ -865,13 +865,13 @@ function onBgImageSelect(e: Event) {
         </div>
 
         <!-- Render MP4 & Download Subtitles -->
-        <div class="lg:col-span-7 bg-white rounded-2xl shadow-card border border-slate-200 p-4 sm:p-5 space-y-4">
+        <div class="lg:col-span-7 bg-card rounded-2xl shadow-card border border-border p-4 sm:p-5 space-y-4">
           <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2 text-lg font-bold text-slate-900">
-              <Film class="w-5 h-5 text-brand-purple" />
+            <div class="flex items-center gap-2 text-lg font-bold text-foreground">
+              <Film class="w-5 h-5 text-brand-ink" />
               <h3>Generate Karaoke Video (.MP4)</h3>
             </div>
-            <span class="text-sm font-medium text-slate-500">
+            <span class="text-sm font-medium text-muted-foreground">
               Aspect {{ project.options.aspectRatio }}
             </span>
           </div>
@@ -879,9 +879,9 @@ function onBgImageSelect(e: Event) {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <!-- Resolution -->
             <div>
-              <label class="block text-sm font-semibold text-slate-700 mb-1.5">Resolution</label>
+              <label class="block text-sm font-semibold text-ink-secondary mb-1.5">Resolution</label>
               <Select v-model="renderQuality">
-                <SelectTrigger class="w-full h-11 rounded-xl border-slate-300 bg-white px-3.5 text-base font-medium text-slate-900 cursor-pointer">
+                <SelectTrigger class="w-full h-11 rounded-xl border-input bg-surface-input px-3.5 text-base font-medium text-foreground cursor-pointer">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent class="rounded-xl">
@@ -893,9 +893,9 @@ function onBgImageSelect(e: Event) {
 
             <!-- Export Audio Source -->
             <div>
-              <label class="block text-sm font-semibold text-slate-700 mb-1.5">Audio Track in Video</label>
+              <label class="block text-sm font-semibold text-ink-secondary mb-1.5">Audio Track in Video</label>
               <Select v-model="exportAudioChoice">
-                <SelectTrigger class="w-full h-11 rounded-xl border-slate-300 bg-white px-3.5 text-base font-medium text-slate-900 cursor-pointer">
+                <SelectTrigger class="w-full h-11 rounded-xl border-input bg-surface-input px-3.5 text-base font-medium text-foreground cursor-pointer">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent class="rounded-xl">
@@ -941,9 +941,9 @@ function onBgImageSelect(e: Event) {
             class="relative overflow-hidden w-full rounded-xl py-3 sm:py-3.5 px-4 sm:px-6 font-bold text-base sm:text-lg shadow-sm transition-all flex items-center justify-center gap-2.5"
             :class="
               project.isRenderingMp4
-                ? 'bg-purple-50 border border-purple-200 text-purple-950 cursor-wait shadow-none'
+                ? 'bg-tint-purple border border-tint-purple-border text-tint-purple-fg cursor-wait shadow-none'
                 : project.lines.length === 0
-                  ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
+                  ? 'bg-surface-well text-muted-foreground cursor-not-allowed shadow-none'
                   : 'bg-brand-purple hover:bg-brand-purpleHover text-white cursor-pointer'
             "
           >
@@ -956,7 +956,7 @@ function onBgImageSelect(e: Event) {
             <span class="relative z-10 flex items-center justify-center gap-2.5">
               <Loader2
                 v-if="project.isRenderingMp4"
-                class="w-5 h-5 animate-spin text-brand-purple shrink-0"
+                class="w-5 h-5 animate-spin text-brand-ink shrink-0"
               />
               <Film v-else class="w-5 h-5 shrink-0" />
               <span>
@@ -968,7 +968,7 @@ function onBgImageSelect(e: Event) {
               </span>
               <span
                 v-if="project.isRenderingMp4 && project.renderProgress > 0"
-                class="tabular-nums text-brand-purple font-bold"
+                class="tabular-nums text-brand-ink font-bold"
               >
                 {{ Math.round(project.renderProgress) }}%
               </span>
@@ -978,13 +978,13 @@ function onBgImageSelect(e: Event) {
           <!-- Render Success Banner (Desktop) -->
           <div
             v-if="project.lastExportedMp4Path"
-            class="bg-emerald-50 border border-emerald-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
+            class="bg-tint-emerald border border-tint-emerald-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
           >
             <div class="flex items-start gap-2.5 min-w-0 flex-1">
-              <CheckCircle2 class="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <CheckCircle2 class="w-5 h-5 text-tint-emerald-icon shrink-0 mt-0.5" />
               <div class="min-w-0">
-                <div class="font-bold text-base text-emerald-950">Video Saved to Downloads!</div>
-                <div class="text-sm font-mono text-emerald-800 break-all mt-0.5 select-text">
+                <div class="font-bold text-base text-tint-emerald-strong">Video Saved to Downloads!</div>
+                <div class="text-sm font-mono text-tint-emerald-fg break-all mt-0.5 select-text">
                   {{ project.lastExportedMp4Path }}
                 </div>
               </div>
@@ -992,7 +992,7 @@ function onBgImageSelect(e: Event) {
             <button
               type="button"
               @click="project.revealLastMp4InFinder()"
-              class="inline-flex items-center gap-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-400 font-semibold text-sm px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
+              class="inline-flex items-center gap-1.5 bg-card hover:bg-tint-emerald-hover text-tint-emerald-strong border border-tint-emerald-border font-semibold text-sm px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
             >
               <FolderOpen class="w-4 h-4" />
               <span>Show in Finder</span>
@@ -1002,13 +1002,13 @@ function onBgImageSelect(e: Event) {
           <!-- Render Success Banner (Web Download) -->
           <div
             v-else-if="project.lastExportedMp4DownloadUrl"
-            class="bg-emerald-50 border border-emerald-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
+            class="bg-tint-emerald border border-tint-emerald-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
           >
             <div class="flex items-start gap-2.5 min-w-0 flex-1">
-              <CheckCircle2 class="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <CheckCircle2 class="w-5 h-5 text-tint-emerald-icon shrink-0 mt-0.5" />
               <div class="min-w-0">
-                <div class="font-bold text-base text-emerald-950">Video Ready for Download!</div>
-                <div class="text-sm font-mono text-emerald-800 break-all mt-0.5 select-text">
+                <div class="font-bold text-base text-tint-emerald-strong">Video Ready for Download!</div>
+                <div class="text-sm font-mono text-tint-emerald-fg break-all mt-0.5 select-text">
                   {{ project.lastExportedMp4FileName }}
                 </div>
               </div>
@@ -1026,27 +1026,27 @@ function onBgImageSelect(e: Event) {
           <!-- Render Error / Info -->
           <div
             v-if="project.exportError"
-            class="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm text-amber-950 whitespace-pre-line select-text"
+            class="bg-tint-amber border border-tint-amber-border rounded-xl p-4 text-sm text-tint-amber-strong whitespace-pre-line select-text"
           >
             {{ project.exportError }}
           </div>
 
           <!-- Subtitle Exports -->
-          <div class="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+          <div class="pt-3 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             <button
               type="button"
               @click="project.exportAssFile()"
-              class="w-full inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-sm sm:text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
+              class="w-full inline-flex items-center justify-center gap-2 bg-surface-well hover:bg-surface-well-hover text-foreground font-semibold text-sm sm:text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
             >
-              <FileCode class="w-4 h-4 text-brand-purple" />
+              <FileCode class="w-4 h-4 text-brand-ink" />
               <span>Export .ASS Karaoke</span>
             </button>
             <button
               type="button"
               @click="project.exportLrcFile()"
-              class="w-full inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-sm sm:text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
+              class="w-full inline-flex items-center justify-center gap-2 bg-surface-well hover:bg-surface-well-hover text-foreground font-semibold text-sm sm:text-base py-2.5 px-4 rounded-xl transition-colors cursor-pointer"
             >
-              <FileText class="w-4 h-4 text-sky-600" />
+              <FileText class="w-4 h-4 text-tint-sky-icon" />
               <span>Export .LRC Lyrics</span>
             </button>
           </div>

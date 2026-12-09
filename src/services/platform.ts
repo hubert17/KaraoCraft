@@ -2,6 +2,7 @@ import { ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { fileToBase64 } from './audioEngine.ts';
 import { probeHealth, probeOpusSupport, webTransport } from './webBackend.ts';
@@ -246,6 +247,15 @@ export function startWindowDrag(): void {
 export function toggleWindowMaximize(): void {
   if (!isTauriRuntime()) return;
   void invoke('toggle_window_maximize').catch(() => undefined);
+}
+
+export async function syncDesktopWindowTheme(pref: 'system' | 'light' | 'dark'): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().setTheme(pref === 'system' ? null : pref);
+  } catch {
+    // Ignore if window theme API unavailable
+  }
 }
 
 async function loadDesktopBinaryAsFile(meta: LocalFileMeta, kind: 'audio' | 'image'): Promise<File> {

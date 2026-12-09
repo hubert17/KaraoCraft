@@ -115,7 +115,7 @@ const tunnelBadge = computed(() => {
       if (t.activeProtocol) parts.push(t.activeProtocol);
       return {
         label: parts.join(' · '),
-        cls: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+        cls: 'border-tint-emerald-border bg-tint-emerald text-tint-emerald-fg',
         dot: 'bg-emerald-500',
       };
     }
@@ -125,19 +125,19 @@ const tunnelBadge = computed(() => {
           t.downloadProgressPct !== null
             ? `Downloading ${t.downloadProgressPct}%...`
             : 'Downloading cloudflared...',
-        cls: 'border-amber-200 bg-amber-50 text-amber-800',
+        cls: 'border-tint-amber-border bg-tint-amber text-tint-amber-fg',
         dot: 'bg-amber-500 animate-pulse',
       };
     case 'starting':
       return {
         label: 'Connecting...',
-        cls: 'border-amber-200 bg-amber-50 text-amber-800',
+        cls: 'border-tint-amber-border bg-tint-amber text-tint-amber-fg',
         dot: 'bg-amber-500 animate-pulse',
       };
     case 'error':
       return {
         label: 'Error',
-        cls: 'border-red-200 bg-red-50 text-red-700',
+        cls: 'border-tint-red-border bg-tint-red text-tint-red-fg',
         dot: 'bg-red-500',
       };
     case 'disabled':
@@ -145,7 +145,7 @@ const tunnelBadge = computed(() => {
     default:
       return {
         label: 'Stopped',
-        cls: 'border-slate-200 bg-slate-100 text-slate-600',
+        cls: 'border-border bg-surface-well text-muted-foreground',
         dot: 'bg-slate-400',
       };
   }
@@ -374,7 +374,7 @@ function categoryBadgeClass(cat: string): string {
   <Dialog :open="showModal" @update:open="showModal = $event">
     <DialogContent
       :show-close-button="false"
-      class="sm:max-w-3xl flex flex-col max-h-[88vh] overflow-hidden p-0 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0"
+      class="sm:max-w-3xl flex flex-col max-h-[88vh] overflow-hidden p-0 rounded-2xl bg-card border-border text-foreground shadow-2xl gap-0"
     >
       <!-- Top-Right Minimize to Tray & Close Buttons -->
       <div class="absolute top-5 right-5 z-20 flex items-center gap-1">
@@ -384,7 +384,7 @@ function categoryBadgeClass(cat: string): string {
               type="button"
               @click="webServer.minimizeToTrayNow()"
               aria-label="Hide to Menu Bar (Minimize to Tray)"
-              class="cursor-pointer rounded-xl p-1.5 text-slate-500 opacity-80 transition-colors hover:bg-slate-100 hover:text-slate-900 hover:opacity-100 focus:ring-2 focus:ring-slate-300 focus:outline-hidden"
+              class="cursor-pointer rounded-xl p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-surface-hover hover:text-foreground hover:opacity-100 focus:ring-2 focus:ring-ring focus:outline-hidden"
             >
               <Minimize2 class="w-5 h-5" />
             </button>
@@ -394,7 +394,7 @@ function categoryBadgeClass(cat: string): string {
 
         <DialogClose
           data-slot="dialog-close"
-          class="cursor-pointer rounded-xl p-1.5 text-slate-500 opacity-80 transition-colors hover:bg-slate-100 hover:text-slate-900 hover:opacity-100 focus:ring-2 focus:ring-slate-300 focus:outline-hidden"
+          class="cursor-pointer rounded-xl p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-surface-hover hover:text-foreground hover:opacity-100 focus:ring-2 focus:ring-ring focus:outline-hidden"
         >
           <X class="w-5 h-5" />
           <span class="sr-only">Close</span>
@@ -402,30 +402,30 @@ function categoryBadgeClass(cat: string): string {
       </div>
 
       <!-- Sticky Header -->
-      <DialogHeader class="shrink-0 px-6 pt-5 pb-4 pr-24 border-b border-slate-200 bg-white text-left gap-0">
+      <DialogHeader class="shrink-0 px-6 pt-5 pb-4 pr-24 border-b border-border bg-card text-left gap-0">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div
               class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
               :class="
                 webServer.running
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-                  : 'bg-slate-100 border-slate-200 text-slate-500'
+                  ? 'bg-tint-emerald border-tint-emerald-border text-tint-emerald-icon'
+                  : 'bg-surface-well border-border text-muted-foreground'
               "
             >
               <Globe class="w-5 h-5" />
             </div>
             <div>
               <div class="flex items-center gap-2">
-                <DialogTitle class="text-xl font-bold text-slate-900 leading-none">
+                <DialogTitle class="text-xl font-bold text-foreground leading-none">
                   Web Server &amp; Cloudflare Tunnel
                 </DialogTitle>
                 <span
                   class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border"
                   :class="
                     webServer.running
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-100 text-slate-500 border-slate-200'
+                      ? 'bg-tint-emerald text-tint-emerald-fg border-tint-emerald-border'
+                      : 'bg-surface-well text-muted-foreground border-border'
                   "
                 >
                   <span
@@ -435,7 +435,7 @@ function categoryBadgeClass(cat: string): string {
                   {{ webServer.running ? `Live :${webServer.port}` : 'Stopped' }}
                 </span>
               </div>
-              <DialogDescription class="text-xs text-slate-500 mt-1">
+              <DialogDescription class="text-xs text-muted-foreground mt-1">
                 Serve KaraoCraft directly from this Mac to LAN browsers or your cloudflared tunnel.
               </DialogDescription>
             </div>
@@ -463,16 +463,16 @@ function categoryBadgeClass(cat: string): string {
 
         <!-- Live Telemetry Pills -->
         <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
-          <span class="inline-flex items-center gap-1.5 bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg font-medium">
-            <Laptop class="w-3.5 h-3.5 text-slate-500" />
+          <span class="inline-flex items-center gap-1.5 bg-surface-well text-ink-secondary px-2.5 py-1 rounded-lg font-medium">
+            <Laptop class="w-3.5 h-3.5 text-muted-foreground" />
             <span>{{ webServer.activeSessions }} active session{{ webServer.activeSessions === 1 ? '' : 's' }}</span>
           </span>
-          <span class="inline-flex items-center gap-1.5 bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg font-medium">
-            <Server class="w-3.5 h-3.5 text-brand-purple" />
+          <span class="inline-flex items-center gap-1.5 bg-surface-well text-ink-secondary px-2.5 py-1 rounded-lg font-medium">
+            <Server class="w-3.5 h-3.5 text-brand-ink" />
             <span>{{ webServer.activeJobs }} running job{{ webServer.activeJobs === 1 ? '' : 's' }}</span>
           </span>
-          <span class="inline-flex items-center gap-1.5 bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg font-medium">
-            <HardDrive class="w-3.5 h-3.5 text-sky-600" />
+          <span class="inline-flex items-center gap-1.5 bg-surface-well text-ink-secondary px-2.5 py-1 rounded-lg font-medium">
+            <HardDrive class="w-3.5 h-3.5 text-tint-sky-icon" />
             <span>Cache: {{ formattedCacheSize }} (90m idle TTL)</span>
           </span>
         </div>
@@ -483,24 +483,24 @@ function categoryBadgeClass(cat: string): string {
         v-model="activeTab"
         class="flex-1 min-h-0 flex flex-col overflow-hidden"
       >
-        <div class="shrink-0 px-6 pt-3 pb-2 border-b border-slate-100 bg-slate-50/70">
-          <TabsList class="grid w-full max-w-sm grid-cols-2 rounded-xl bg-slate-200/70 p-1">
+        <div class="shrink-0 px-6 pt-3 pb-2 border-b border-border bg-surface-subtle">
+          <TabsList class="grid w-full max-w-sm grid-cols-2 rounded-xl bg-surface-well p-1">
             <TabsTrigger
               value="server"
-              class="rounded-lg text-xs font-bold cursor-pointer data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
+              class="rounded-lg text-xs font-bold cursor-pointer data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs"
             >
               <Globe class="w-3.5 h-3.5 mr-1.5" />
               Server &amp; Access
             </TabsTrigger>
             <TabsTrigger
               value="logs"
-              class="rounded-lg text-xs font-bold cursor-pointer data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs"
+              class="rounded-lg text-xs font-bold cursor-pointer data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs"
             >
               <Activity class="w-3.5 h-3.5 mr-1.5" />
               Activity Log
               <span
                 v-if="webServer.logs.length > 0"
-                class="ml-1.5 px-1.5 py-0.2 rounded-full bg-slate-700 text-white text-[10px] font-mono"
+                class="ml-1.5 px-1.5 py-0.2 rounded-full bg-foreground text-background text-[10px] font-mono"
               >
                 {{ webServer.logs.length }}
               </span>
@@ -515,26 +515,26 @@ function categoryBadgeClass(cat: string): string {
         >
           <div
             v-if="webServer.error"
-            class="bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 text-xs font-medium text-red-800 flex items-center gap-2 select-text"
+            class="bg-tint-red border border-tint-red-border rounded-xl px-4 py-2.5 text-xs font-medium text-tint-red-fg flex items-center gap-2 select-text"
           >
-            <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
+            <AlertCircle class="w-4 h-4 text-tint-red-icon shrink-0" />
             <span>{{ webServer.error }}</span>
           </div>
 
           <!-- Network & Binding Settings -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div class="bg-surface-subtle border border-border rounded-2xl p-4 space-y-3">
             <div class="flex items-center justify-between">
-              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Network &amp; Tunnel Origin
               </h4>
-              <span v-if="webServer.running" class="text-[11px] font-medium text-amber-700">
+              <span v-if="webServer.running" class="text-[11px] font-medium text-tint-amber-fg">
                 Stop server to change port or bind scope
               </span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Port</label>
+                <label class="block text-xs font-semibold text-ink-secondary mb-1">Port</label>
                 <input
                   v-model.number="webServer.port"
                   :disabled="webServer.running"
@@ -542,12 +542,12 @@ function categoryBadgeClass(cat: string): string {
                   min="1024"
                   max="65535"
                   @change="webServer.persistCurrentPrefs()"
-                  class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-mono text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
+                  class="w-full h-9 rounded-lg border border-input bg-surface-input px-3 text-sm font-mono text-foreground disabled:bg-surface-well disabled:text-muted-foreground"
                 />
               </div>
 
               <div class="sm:col-span-2">
-                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                <label class="block text-xs font-semibold text-ink-secondary mb-1">
                   Bind Scope
                 </label>
               <div class="grid grid-cols-2 gap-2">
@@ -559,7 +559,7 @@ function categoryBadgeClass(cat: string): string {
                   :class="
                     webServer.bindMode === 'localhost'
                       ? 'bg-brand-purple text-white border-brand-purple'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      : 'bg-card text-ink-secondary border-input hover:bg-surface-hover'
                   "
                 >
                   <Laptop class="w-3.5 h-3.5" />
@@ -573,7 +573,7 @@ function categoryBadgeClass(cat: string): string {
                   :class="
                     webServer.bindMode === 'lan'
                       ? 'bg-brand-purple text-white border-brand-purple'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      : 'bg-card text-ink-secondary border-input hover:bg-surface-hover'
                   "
                 >
                   <Wifi class="w-3.5 h-3.5" />
@@ -585,14 +585,14 @@ function categoryBadgeClass(cat: string): string {
           </div>
 
           <!-- Managed Cloudflare Tunnel (3 Modes) -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div class="bg-surface-subtle border border-border rounded-2xl p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Cloudflare Tunnel (HTTPS)
                 </h4>
-                <p class="text-[11px] text-slate-500 mt-0.5">
-                  Run the managed <code class="text-brand-purple font-semibold">cloudflared</code> sidecar inside KaraoCraft or use an external tunnel.
+                <p class="text-[11px] text-muted-foreground mt-0.5">
+                  Run the managed <code class="text-brand-ink font-semibold">cloudflared</code> sidecar inside KaraoCraft or use an external tunnel.
                 </p>
               </div>
               <span
@@ -606,15 +606,15 @@ function categoryBadgeClass(cat: string): string {
             </div>
 
             <!-- 3-Mode Segmented Control -->
-            <div class="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+            <div class="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-surface-well p-1">
               <button
                 type="button"
                 @click="draftMode = 'managedToken'"
                 class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
                 :class="
                   draftMode === 'managedToken'
-                    ? 'bg-white text-brand-purple shadow-xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-card text-brand-ink shadow-xs border border-border'
+                    : 'text-muted-foreground hover:text-foreground'
                 "
               >
                 Built-in Token
@@ -625,8 +625,8 @@ function categoryBadgeClass(cat: string): string {
                 class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
                 :class="
                   draftMode === 'quickTunnel'
-                    ? 'bg-white text-brand-purple shadow-xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-card text-brand-ink shadow-xs border border-border'
+                    : 'text-muted-foreground hover:text-foreground'
                 "
               >
                 Quick Tunnel
@@ -637,8 +637,8 @@ function categoryBadgeClass(cat: string): string {
                 class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
                 :class="
                   draftMode === 'external'
-                    ? 'bg-white text-brand-purple shadow-xs border border-slate-200/80'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-card text-brand-ink shadow-xs border border-border'
+                    : 'text-muted-foreground hover:text-foreground'
                 "
               >
                 External
@@ -648,38 +648,38 @@ function categoryBadgeClass(cat: string): string {
             <!-- External Mode -->
             <template v-if="draftMode === 'external'">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div class="rounded-xl border border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2">
+                <div class="rounded-xl border border-border bg-card px-3 py-2 flex items-center justify-between gap-2">
                   <div class="min-w-0">
-                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-ink-subtle">
                       OrbStack / Docker Origin
                     </div>
-                    <code class="text-xs font-mono text-sky-700 truncate block">{{ externalOriginDocker }}</code>
+                    <code class="text-xs font-mono text-tint-sky-fg truncate block">{{ externalOriginDocker }}</code>
                   </div>
                   <button
                     type="button"
                     @click="copyText('docker-origin', externalOriginDocker)"
-                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
+                    class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer shrink-0"
                     title="Copy Docker/OrbStack origin"
                   >
-                    <Check v-if="copiedKey === 'docker-origin'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Check v-if="copiedKey === 'docker-origin'" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                     <Copy v-else class="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <div class="rounded-xl border border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2">
+                <div class="rounded-xl border border-border bg-card px-3 py-2 flex items-center justify-between gap-2">
                   <div class="min-w-0">
-                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-ink-subtle">
                       System cloudflared Origin
                     </div>
-                    <code class="text-xs font-mono text-slate-700 truncate block">{{ externalOriginNative }}</code>
+                    <code class="text-xs font-mono text-ink-secondary truncate block">{{ externalOriginNative }}</code>
                   </div>
                   <button
                     type="button"
                     @click="copyText('native-origin', externalOriginNative)"
-                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
+                    class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer shrink-0"
                     title="Copy native origin"
                   >
-                    <Check v-if="copiedKey === 'native-origin'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Check v-if="copiedKey === 'native-origin'" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                     <Copy v-else class="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -687,15 +687,15 @@ function categoryBadgeClass(cat: string): string {
 
               <div class="flex flex-wrap items-end gap-2">
                 <div class="flex-1 min-w-[220px]">
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">
-                    External Tunnel URL <span class="font-normal text-slate-400">(optional — double-click to fill default)</span>
+                  <label class="block text-xs font-semibold text-ink-secondary mb-1">
+                    External Tunnel URL <span class="font-normal text-ink-subtle">(optional — double-click to fill default)</span>
                   </label>
                   <input
                     v-model="draftExternalUrl"
                     type="url"
                     placeholder="https://karaocraft.bernardgabon.com"
                     @dblclick="draftExternalUrl = 'https://karaocraft.bernardgabon.com'"
-                    class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-mono text-slate-900 placeholder:text-slate-400"
+                    class="w-full h-9 rounded-lg border border-input bg-surface-input px-3 text-sm font-mono text-foreground placeholder:text-ink-subtle"
                   />
                 </div>
                 <Button
@@ -703,9 +703,9 @@ function categoryBadgeClass(cat: string): string {
                   variant="outline"
                   size="sm"
                   @click="saveTunnelSettings()"
-                  class="h-9 rounded-lg border-slate-300 bg-white text-xs font-semibold cursor-pointer"
+                  class="h-9 rounded-lg border-input bg-card text-xs font-semibold cursor-pointer"
                 >
-                  <Check v-if="tunnelSavedNotice" class="w-3.5 h-3.5 text-emerald-600" />
+                  <Check v-if="tunnelSavedNotice" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                   <span>{{ tunnelSavedNotice ? 'Applied' : 'Apply' }}</span>
                 </Button>
               </div>
@@ -717,17 +717,17 @@ function categoryBadgeClass(cat: string): string {
               <template v-if="draftMode === 'managedToken'">
                 <div>
                   <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-                    <span class="text-xs font-semibold text-slate-700">
+                    <span class="text-xs font-semibold text-ink-secondary">
                       Cloudflare Tunnel Token
                       <span
                         v-if="webServer.hasTunnelToken && !clearSavedToken"
-                        class="ml-1 text-emerald-600 font-semibold"
+                        class="ml-1 text-tint-emerald-icon font-semibold"
                       >
                         (saved)
                       </span>
                       <span
                         v-if="tokenExtractedNotice"
-                        class="ml-1.5 rounded bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800"
+                        class="ml-1.5 rounded bg-tint-emerald border border-tint-emerald-border px-1.5 py-0.5 text-[10px] font-semibold text-tint-emerald-fg"
                       >
                         Token extracted
                       </span>
@@ -735,7 +735,7 @@ function categoryBadgeClass(cat: string): string {
                     <button
                       v-if="webServer.hasTunnelToken && !clearSavedToken"
                       type="button"
-                      class="text-[11px] font-medium text-slate-500 hover:text-red-600 cursor-pointer"
+                      class="text-[11px] font-medium text-muted-foreground hover:text-tint-red-icon cursor-pointer"
                       @click="clearTokenField"
                     >
                       Clear saved token
@@ -752,7 +752,7 @@ function categoryBadgeClass(cat: string): string {
                           ? '•••••••• (saved — paste command or new token to replace)'
                           : 'Paste any cloudflared command or tunnel token'
                       "
-                      class="w-full h-9 rounded-lg border border-slate-300 bg-white pl-3 pr-9 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+                      class="w-full h-9 rounded-lg border border-input bg-surface-input pl-3 pr-9 font-mono text-xs text-foreground placeholder:text-ink-subtle"
                       @paste="handleTokenPaste"
                       @input="handleTokenInput"
                     />
@@ -760,30 +760,30 @@ function categoryBadgeClass(cat: string): string {
                       type="button"
                       :aria-label="showToken ? 'Hide token' : 'Show token'"
                       :title="showToken ? 'Hide token' : 'Show token'"
-                      class="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                      class="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-subtle hover:bg-surface-hover hover:text-foreground cursor-pointer"
                       @click="showToken = !showToken"
                     >
                       <component :is="showToken ? EyeOff : Eye" class="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <p class="mt-1 text-[11px] text-slate-500">
-                    Paste any Cloudflare Zero Trust command (macOS, Windows, Debian/Red Hat, Docker <code class="text-slate-700">--token</code>) or raw token — stored in <code class="text-slate-700">.secrets.json</code> (0600) and passed via <code class="text-slate-700">TUNNEL_TOKEN</code> env var.
+                  <p class="mt-1 text-[11px] text-muted-foreground">
+                    Paste any Cloudflare Zero Trust command (macOS, Windows, Debian/Red Hat, Docker <code class="text-ink-secondary">--token</code>) or raw token — stored in <code class="text-ink-secondary">.secrets.json</code> (0600) and passed via <code class="text-ink-secondary">TUNNEL_TOKEN</code> env var.
                   </p>
                 </div>
 
                 <!-- Ingress warning banner -->
                 <div
                   v-if="webServer.tunnel.ingressWarning"
-                  class="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                  class="flex items-start gap-2 rounded-xl border border-tint-amber-border bg-tint-amber px-3 py-2 text-xs text-tint-amber-fg"
                 >
-                  <AlertTriangle class="mt-0.5 w-4 h-4 shrink-0 text-amber-600" />
+                  <AlertTriangle class="mt-0.5 w-4 h-4 shrink-0 text-tint-amber-icon" />
                   <span>{{ webServer.tunnel.ingressWarning }}</span>
                 </div>
 
                 <div>
                   <div class="flex items-center justify-between gap-2 mb-1">
-                    <span class="text-xs font-semibold text-slate-700">
-                      Public Tunnel URL <span class="font-normal text-slate-400">(optional override)</span>
+                    <span class="text-xs font-semibold text-ink-secondary">
+                      Public Tunnel URL <span class="font-normal text-ink-subtle">(optional override)</span>
                     </span>
                     <button
                       v-if="
@@ -792,7 +792,7 @@ function categoryBadgeClass(cat: string): string {
                         draftExternalUrl.trim() !== webServer.tunnel.activeUrl
                       "
                       type="button"
-                      class="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-100 cursor-pointer"
+                      class="rounded-md border border-tint-sky-border bg-tint-sky px-2 py-0.5 text-[11px] font-medium text-tint-sky-fg hover:bg-tint-sky-hover cursor-pointer"
                       @click="useDetectedUrl(webServer.tunnel.activeUrl!)"
                     >
                       Use detected: {{ webServer.tunnel.activeUrl }}
@@ -806,27 +806,27 @@ function categoryBadgeClass(cat: string): string {
                         ? `${webServer.tunnel.activeUrl} (auto-detected)`
                         : 'https://karaocraft.yourdomain.com (auto-detected on connect)'
                     "
-                    class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-mono text-slate-900 placeholder:text-slate-400"
+                    class="w-full h-9 rounded-lg border border-input bg-surface-input px-3 text-sm font-mono text-foreground placeholder:text-ink-subtle"
                   />
                 </div>
               </template>
 
               <!-- Quick Tunnel Info -->
               <template v-else>
-                <div class="rounded-xl border border-slate-200 bg-white p-3 text-xs space-y-2">
-                  <p class="text-slate-600">
-                    1-click zero-account instant HTTPS tunnel (<code class="text-sky-700 font-semibold">*.trycloudflare.com</code>). The temporary URL rotates each time the tunnel restarts.
+                <div class="rounded-xl border border-border bg-card p-3 text-xs space-y-2">
+                  <p class="text-ink-secondary">
+                    1-click zero-account instant HTTPS tunnel (<code class="text-tint-sky-fg font-semibold">*.trycloudflare.com</code>). The temporary URL rotates each time the tunnel restarts.
                   </p>
                   <div
                     v-if="webServer.tunnel.mode === 'quickTunnel' && webServer.tunnel.activeUrl"
-                    class="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5"
+                    class="flex items-center justify-between gap-2 rounded-lg border border-tint-emerald-border bg-tint-emerald px-2.5 py-1.5"
                   >
-                    <code class="truncate font-mono text-xs text-emerald-800 select-all">
+                    <code class="truncate font-mono text-xs text-tint-emerald-fg select-all">
                       {{ webServer.tunnel.activeUrl }}
                     </code>
                     <button
                       type="button"
-                      class="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-md border border-tint-emerald-border bg-card px-2 py-1 text-[11px] font-medium text-tint-emerald-fg hover:bg-tint-emerald-hover cursor-pointer"
                       @click="copyText('quick-tunnel', webServer.tunnel.activeUrl!)"
                     >
                       <component :is="copiedKey === 'quick-tunnel' ? Check : Copy" class="w-3 h-3" />
@@ -839,10 +839,10 @@ function categoryBadgeClass(cat: string): string {
               <!-- Protocol, Auto-start & Start/Stop Controls -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 <div>
-                  <label class="block text-xs font-semibold text-slate-700 mb-1">Transport Protocol</label>
+                  <label class="block text-xs font-semibold text-ink-secondary mb-1">Transport Protocol</label>
                   <select
                     v-model="draftProtocol"
-                    class="w-full h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                    class="w-full h-9 rounded-lg border border-input bg-surface-input px-3 text-xs text-foreground"
                   >
                     <option value="auto">Auto (QUIC + HTTP/2 fallback)</option>
                     <option value="http2">HTTP/2 (TCP 443 · strict firewalls)</option>
@@ -850,30 +850,30 @@ function categoryBadgeClass(cat: string): string {
                   </select>
                 </div>
 
-                <label class="flex items-center gap-2 h-9 text-xs font-medium text-slate-700 cursor-pointer">
+                <label class="flex items-center gap-2 h-9 text-xs font-medium text-ink-secondary cursor-pointer">
                   <input
                     v-model="draftAutoStartTunnel"
                     type="checkbox"
-                    class="rounded border-slate-300 text-brand-purple focus:ring-brand-purple"
+                    class="rounded border-input accent-brand-purple"
                   />
                   <span>Auto-start tunnel with server</span>
                 </label>
               </div>
 
               <!-- Binary Status + Actions -->
-              <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
                 <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span class="font-semibold text-slate-700">cloudflared:</span>
-                  <span class="text-slate-500">{{ binaryLabel }}</span>
+                  <span class="font-semibold text-ink-secondary">cloudflared:</span>
+                  <span class="text-muted-foreground">{{ binaryLabel }}</span>
                   <span
                     v-if="webServer.checkingCloudflaredUpdate"
-                    class="text-[11px] text-slate-400"
+                    class="text-[11px] text-ink-subtle"
                   >
                     Checking...
                   </span>
                   <span
                     v-else-if="webServer.tunnel.binary.updateAvailable && webServer.tunnel.binary.latestVersion"
-                    class="rounded bg-amber-100 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                    class="rounded bg-tint-amber border border-tint-amber-border px-1.5 py-0.5 text-[10px] font-semibold text-tint-amber-fg"
                   >
                     Update v{{ webServer.tunnel.binary.latestVersion }}
                   </span>
@@ -883,7 +883,7 @@ function categoryBadgeClass(cat: string): string {
                       webServer.tunnel.binary.latestVersion &&
                       !webServer.tunnel.binary.updateAvailable
                     "
-                    class="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                    class="rounded bg-tint-emerald border border-tint-emerald-border px-1.5 py-0.5 text-[10px] font-semibold text-tint-emerald-fg"
                   >
                     Up to date
                   </span>
@@ -896,7 +896,7 @@ function categoryBadgeClass(cat: string): string {
                     size="sm"
                     :disabled="webServer.isTunnelBusy"
                     @click="handleInstallOrUpdateCloudflared"
-                    class="h-8 rounded-lg border-slate-300 bg-white text-[11px] font-semibold cursor-pointer"
+                    class="h-8 rounded-lg border-input bg-card text-[11px] font-semibold cursor-pointer"
                   >
                     <Download class="w-3 h-3" />
                     <span>
@@ -916,9 +916,9 @@ function categoryBadgeClass(cat: string): string {
                     size="sm"
                     :disabled="webServer.isTunnelBusy"
                     @click="saveTunnelSettings"
-                    class="h-8 rounded-lg border-slate-300 bg-white text-[11px] font-semibold cursor-pointer"
+                    class="h-8 rounded-lg border-input bg-card text-[11px] font-semibold cursor-pointer"
                   >
-                    <Check v-if="tunnelSavedNotice" class="w-3 h-3 text-emerald-600" />
+                    <Check v-if="tunnelSavedNotice" class="w-3 h-3 text-tint-emerald-icon" />
                     <span>{{ tunnelSavedNotice ? 'Saved' : 'Save' }}</span>
                   </Button>
 
@@ -955,9 +955,9 @@ function categoryBadgeClass(cat: string): string {
 
             <div
               v-if="displayedTunnelError"
-              class="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-xs font-medium text-red-800 flex items-center gap-2 select-text"
+              class="bg-tint-red border border-tint-red-border rounded-xl px-3 py-2 text-xs font-medium text-tint-red-fg flex items-center gap-2 select-text"
             >
-              <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
+              <AlertCircle class="w-4 h-4 text-tint-red-icon shrink-0" />
               <span>{{ displayedTunnelError }}</span>
             </div>
           </div>
@@ -965,18 +965,18 @@ function categoryBadgeClass(cat: string): string {
           <!-- Active URLs & QR Code (when running) -->
           <div
             v-if="webServer.running"
-            class="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-4 items-center"
+            class="bg-tint-emerald/60 border border-tint-emerald-border rounded-2xl p-4 flex flex-col sm:flex-row gap-4 items-center"
           >
             <div class="flex-1 min-w-0 w-full space-y-2.5">
               <div
                 v-if="webServer.effectiveTunnelUrl"
-                class="flex items-center justify-between gap-2 bg-white border border-emerald-300 rounded-xl px-3 py-2"
+                class="flex items-center justify-between gap-2 bg-card border border-tint-emerald-border rounded-xl px-3 py-2"
               >
                 <div class="min-w-0">
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-tint-emerald-icon">
                     Public Tunnel URL
                   </div>
-                  <div class="text-xs font-mono text-emerald-900 truncate select-all">
+                  <div class="text-xs font-mono text-tint-emerald-strong truncate select-all">
                     {{ webServer.effectiveTunnelUrl }}
                   </div>
                 </div>
@@ -984,16 +984,16 @@ function categoryBadgeClass(cat: string): string {
                   <button
                     type="button"
                     @click="copyText('tunnel-url', webServer.effectiveTunnelUrl!)"
-                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                    class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer"
                     title="Copy Public Tunnel URL"
                   >
-                    <Check v-if="copiedKey === 'tunnel-url'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Check v-if="copiedKey === 'tunnel-url'" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                     <Copy v-else class="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     @click="openExternalUrl(magicInviteUrl || webServer.effectiveTunnelUrl!)"
-                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                    class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer"
                     title="Open Public Tunnel in Browser"
                   >
                     <ExternalLink class="w-3.5 h-3.5" />
@@ -1001,25 +1001,25 @@ function categoryBadgeClass(cat: string): string {
                 </div>
               </div>
 
-              <div v-if="webServer.localUrl" class="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl px-3 py-2">
+              <div v-if="webServer.localUrl" class="flex items-center justify-between gap-2 bg-card border border-tint-emerald-border/70 rounded-xl px-3 py-2">
                 <div class="min-w-0">
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Local URL (Point cloudflared here)</div>
-                  <div class="text-xs font-mono text-slate-800 truncate select-all">{{ webServer.localUrl }}</div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-ink-subtle">Local URL (Point cloudflared here)</div>
+                  <div class="text-xs font-mono text-foreground truncate select-all">{{ webServer.localUrl }}</div>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     @click="copyText('local', webServer.localUrl!)"
-                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                    class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer"
                     title="Copy Local URL"
                   >
-                    <Check v-if="copiedKey === 'local'" class="w-3.5 h-3.5 text-emerald-600" />
+                    <Check v-if="copiedKey === 'local'" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                     <Copy v-else class="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     @click="openExternalUrl(magicInviteUrl || webServer.localUrl!)"
-                    class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                    class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer"
                     title="Open in Browser"
                   >
                     <ExternalLink class="w-3.5 h-3.5" />
@@ -1027,18 +1027,18 @@ function categoryBadgeClass(cat: string): string {
                 </div>
               </div>
 
-              <div v-if="webServer.lanUrl" class="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-xl px-3 py-2">
+              <div v-if="webServer.lanUrl" class="flex items-center justify-between gap-2 bg-card border border-tint-emerald-border/70 rounded-xl px-3 py-2">
                 <div class="min-w-0">
-                  <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">LAN Wi-Fi URL</div>
-                  <div class="text-xs font-mono text-slate-800 truncate select-all">{{ webServer.lanUrl }}</div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-ink-subtle">LAN Wi-Fi URL</div>
+                  <div class="text-xs font-mono text-foreground truncate select-all">{{ webServer.lanUrl }}</div>
                 </div>
                 <button
                   type="button"
                   @click="copyText('lan', webServer.lanUrl!)"
-                  class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
+                  class="p-1.5 rounded-lg hover:bg-surface-hover text-muted-foreground cursor-pointer shrink-0"
                   title="Copy LAN URL"
                 >
-                  <Check v-if="copiedKey === 'lan'" class="w-3.5 h-3.5 text-emerald-600" />
+                  <Check v-if="copiedKey === 'lan'" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                   <Copy v-else class="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1049,19 +1049,19 @@ function categoryBadgeClass(cat: string): string {
                   size="sm"
                   variant="outline"
                   @click="copyText('magic', magicInviteUrl)"
-                  class="h-8 rounded-lg bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-100 text-xs font-semibold cursor-pointer"
+                  class="h-8 rounded-lg bg-card border-tint-emerald-border text-tint-emerald-strong hover:bg-tint-emerald-hover text-xs font-semibold cursor-pointer"
                 >
-                  <Check v-if="copiedKey === 'magic'" class="w-3.5 h-3.5 text-emerald-600" />
+                  <Check v-if="copiedKey === 'magic'" class="w-3.5 h-3.5 text-tint-emerald-icon" />
                   <Copy v-else class="w-3.5 h-3.5" />
                   <span>{{ copiedKey === 'magic' ? 'Copied Magic Link!' : 'Copy Magic Invite Link' }}</span>
                 </Button>
               </div>
             </div>
 
-            <!-- Inline SVG QR Code -->
+            <!-- Inline SVG QR Code (Protected white quiet-zone for camera scanning) -->
             <div
               v-if="qrData"
-              class="shrink-0 bg-white p-2 rounded-xl border border-emerald-200 shadow-xs flex flex-col items-center"
+              class="shrink-0 bg-white p-2 rounded-xl border border-border shadow-xs flex flex-col items-center"
             >
               <svg
                 :viewBox="`0 0 ${qrData.size} ${qrData.size}`"
@@ -1071,38 +1071,38 @@ function categoryBadgeClass(cat: string): string {
                 <rect width="100%" height="100%" fill="white" />
                 <path :d="qrData.path" fill="currentColor" />
               </svg>
-              <span class="text-[10px] font-medium text-slate-500 mt-1">Scan to open</span>
+              <span class="text-[10px] font-medium text-slate-600 mt-1">Scan to open</span>
             </div>
           </div>
 
           <!-- Access Passcode Card -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div class="bg-surface-subtle border border-border rounded-2xl p-4 space-y-3">
             <div class="flex items-center justify-between gap-3">
               <div class="flex items-center gap-2">
-                <KeyRound class="w-4 h-4 text-brand-purple" />
-                <span class="text-sm font-bold text-slate-900">Access Passcode</span>
+                <KeyRound class="w-4 h-4 text-brand-ink" />
+                <span class="text-sm font-bold text-foreground">Access Passcode</span>
               </div>
-              <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <label class="inline-flex items-center gap-2 text-xs font-semibold text-ink-secondary cursor-pointer">
                 <input
                   v-model="webServer.requirePasscode"
                   :disabled="webServer.running"
                   type="checkbox"
                   @change="webServer.persistCurrentPrefs()"
-                  class="rounded border-slate-300 text-brand-purple focus:ring-brand-purple"
+                  class="rounded border-input accent-brand-purple"
                 />
                 <span>Require Passcode</span>
               </label>
             </div>
 
             <div v-if="webServer.requirePasscode" class="flex flex-wrap items-center gap-2">
-              <div class="flex-1 min-w-[160px] flex items-center justify-between bg-white border border-slate-300 rounded-xl px-3 py-2">
-                <span class="font-mono font-bold text-base tracking-widest text-slate-900 select-all">
+              <div class="flex-1 min-w-[160px] flex items-center justify-between bg-surface-input border border-input rounded-xl px-3 py-2">
+                <span class="font-mono font-bold text-base tracking-widest text-foreground select-all">
                   {{ showPasscode ? (webServer.passcode || 'Auto-generated') : '••••-••••' }}
                 </span>
                 <button
                   type="button"
                   @click="showPasscode = !showPasscode"
-                  class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                  class="text-ink-subtle hover:text-foreground p-1 cursor-pointer"
                   :aria-label="showPasscode ? 'Hide Passcode' : 'Show Passcode'"
                 >
                   <EyeOff v-if="showPasscode" class="w-4 h-4" />
@@ -1115,9 +1115,9 @@ function categoryBadgeClass(cat: string): string {
                 variant="outline"
                 size="sm"
                 @click="copyText('passcode', webServer.passcode)"
-                class="h-10 rounded-xl border-slate-300 bg-white cursor-pointer"
+                class="h-10 rounded-xl border-input bg-card cursor-pointer"
               >
-                <Check v-if="copiedKey === 'passcode'" class="w-4 h-4 text-emerald-600" />
+                <Check v-if="copiedKey === 'passcode'" class="w-4 h-4 text-tint-emerald-icon" />
                 <Copy v-else class="w-4 h-4" />
                 <span>Copy</span>
               </Button>
@@ -1127,7 +1127,7 @@ function categoryBadgeClass(cat: string): string {
                 variant="outline"
                 size="sm"
                 @click="webServer.regeneratePasscode()"
-                class="h-10 rounded-xl border-slate-300 bg-white cursor-pointer"
+                class="h-10 rounded-xl border-input bg-card cursor-pointer"
               >
                 <RefreshCw class="w-4 h-4" />
                 <span>Regenerate</span>
@@ -1136,44 +1136,44 @@ function categoryBadgeClass(cat: string): string {
           </div>
 
           <!-- Studio Host Options & Cache -->
-          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+          <div class="bg-surface-subtle border border-border rounded-2xl p-4 space-y-2.5">
             <div class="flex items-center justify-between">
-              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Performance &amp; Cache
               </h4>
               <button
                 type="button"
                 @click="webServer.clearCacheNow()"
-                class="inline-flex items-center gap-1 text-xs font-semibold text-brand-purple hover:underline cursor-pointer"
+                class="inline-flex items-center gap-1 text-xs font-semibold text-brand-ink hover:underline cursor-pointer"
               >
                 <Trash2 class="w-3.5 h-3.5" />
                 <span>Clear Asset Cache Now</span>
               </button>
             </div>
 
-            <label class="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <label class="flex items-start gap-2.5 text-xs text-ink-secondary cursor-pointer">
               <input
                 v-model="webServer.fastAudioProxy"
                 :disabled="webServer.running"
                 type="checkbox"
                 @change="webServer.persistCurrentPrefs()"
-                class="mt-0.5 rounded border-slate-300 text-brand-purple focus:ring-brand-purple"
+                class="mt-0.5 rounded border-input accent-brand-purple"
               />
               <span>
-                <strong class="text-slate-900">Fast Web Audio Proxy (Opus 64 kbps)</strong> — streams ~1.9 MB Opus previews to browsers while keeping lossless masters on your Mac for AI alignment, MP4 export, and <code>.karaocraft.zip</code> saves.
+                <strong class="text-foreground">Fast Web Audio Proxy (Opus 64 kbps)</strong> — streams ~1.9 MB Opus previews to browsers while keeping lossless masters on your Mac for AI alignment, MP4 export, and <code>.karaocraft.zip</code> saves.
               </span>
             </label>
 
-            <label class="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <label class="flex items-start gap-2.5 text-xs text-ink-secondary cursor-pointer">
               <input
                 v-model="webServer.keepAwake"
                 :disabled="webServer.running"
                 type="checkbox"
                 @change="webServer.persistCurrentPrefs()"
-                class="mt-0.5 rounded border-slate-300 text-brand-purple focus:ring-brand-purple"
+                class="mt-0.5 rounded border-input accent-brand-purple"
               />
               <span>
-                <strong class="text-slate-900">Keep Mac Awake while hosting</strong> — prevents macOS idle sleep during remote renders.
+                <strong class="text-foreground">Keep Mac Awake while hosting</strong> — prevents macOS idle sleep during remote renders.
               </span>
             </label>
           </div>
@@ -1186,12 +1186,12 @@ function categoryBadgeClass(cat: string): string {
         >
           <div class="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-slate-600">
+              <div class="text-xs font-medium text-ink-secondary">
                 Persisted in temp log file (manual delete only; up to 200 entries shown).
               </div>
               <div
                 v-if="webServer.logFilePath"
-                class="text-[11px] font-mono text-slate-400 truncate select-all mt-0.5"
+                class="text-[11px] font-mono text-ink-subtle truncate select-all mt-0.5"
                 :title="webServer.logFilePath"
               >
                 {{ webServer.logFilePath }}
@@ -1223,7 +1223,7 @@ function categoryBadgeClass(cat: string): string {
             </div>
           </div>
 
-          <div class="flex-1 min-h-[280px] overflow-y-auto rounded-xl bg-slate-950 text-slate-100 p-3 font-mono text-xs space-y-1.5 border border-slate-800">
+          <div class="flex-1 min-h-[280px] overflow-y-auto rounded-xl bg-slate-950 text-slate-100 p-3 font-mono text-xs space-y-1.5 border border-border">
             <div
               v-if="reversedLogs.length === 0"
               class="h-full flex items-center justify-center text-slate-500 py-12"

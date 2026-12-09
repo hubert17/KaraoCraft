@@ -241,7 +241,7 @@ function onSplitScroll(sourceIdx: number) {
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto lg:overflow-hidden bg-white px-4 py-4 sm:px-6 lg:px-8 lg:py-5 flex flex-col">
+  <div class="h-full overflow-y-auto lg:overflow-hidden bg-background px-4 py-4 sm:px-6 lg:px-8 lg:py-5 flex flex-col">
     <div
       class="w-full min-h-full lg:h-full lg:flex-1 lg:min-h-0 flex flex-col gap-3.5 transition-all"
       :class="isSplitActive ? 'max-w-full' : 'max-w-4xl'"
@@ -249,16 +249,16 @@ function onSplitScroll(sourceIdx: number) {
       <!-- Lyrics / Vocal Changed Banner -->
       <div
         v-if="project.lyricsModifiedSinceSync || project.isBusySubmitting"
-        class="shrink-0 bg-amber-50 border border-amber-300 rounded-2xl px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
+        class="shrink-0 bg-tint-amber border border-tint-amber-border rounded-2xl px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
       >
-        <div class="text-sm sm:text-base text-amber-950">
+        <div class="text-sm sm:text-base text-tint-amber-strong">
           <template v-if="project.anyTrackNeedsStemSeparation">
             <strong>Full song detected on vocal stem.</strong> Extract clean vocals &amp; re-sync timings before editing.
           </template>
           <template v-else>
             <strong>Lyrics or vocal stem updated.</strong> Re-align timings so Line &amp; Word Timings match.
           </template>
-          <div v-if="project.separationError" class="text-xs font-medium text-red-700 mt-1">
+          <div v-if="project.separationError" class="text-xs font-medium text-tint-red-fg mt-1">
             {{ project.separationError }}
           </div>
         </div>
@@ -288,7 +288,7 @@ function onSplitScroll(sourceIdx: number) {
         <div>
           <label
             for="basics-title"
-            class="block font-bold text-slate-800 mb-1"
+            class="block font-bold text-foreground mb-1"
             :class="isSplitActive ? 'text-sm' : 'text-lg'"
           >
             Title
@@ -298,14 +298,14 @@ function onSplitScroll(sourceIdx: number) {
             v-model="project.title"
             type="text"
             placeholder="Song Title"
-            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple"
+            class="w-full rounded-xl border border-input bg-surface-input px-3.5 py-2 text-base text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple"
           />
         </div>
 
         <div>
           <label
             for="basics-artist"
-            class="block font-bold text-slate-800 mb-1"
+            class="block font-bold text-foreground mb-1"
             :class="isSplitActive ? 'text-sm' : 'text-lg'"
           >
             Artist
@@ -315,7 +315,7 @@ function onSplitScroll(sourceIdx: number) {
             v-model="project.artist"
             type="text"
             placeholder="Artist Name"
-            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple"
+            class="w-full rounded-xl border border-input bg-surface-input px-3.5 py-2 text-base text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple"
           />
         </div>
       </div>
@@ -332,17 +332,17 @@ function onSplitScroll(sourceIdx: number) {
       />
 
       <!-- Lyrics Tabs Header (Pointer-draggable to reorder Top / Middle / Bottom) + View Switcher -->
-      <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+      <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div class="flex flex-wrap items-center gap-1.5">
           <div
             v-for="(tr, idx) in project.tracks"
             :key="tr.id"
             class="relative flex items-center"
           >
-            <!-- Vertical black cursor-like insertion bar before tab idx -->
+            <!-- Vertical cursor-like insertion bar before tab idx -->
             <div
               v-if="showInsertionBarAt(idx)"
-              class="absolute -left-[5px] top-1/2 -translate-y-1/2 w-[2.5px] h-7 bg-slate-950 rounded-full pointer-events-none z-30 shadow-xs"
+              class="absolute -left-[5px] top-1/2 -translate-y-1/2 w-[2.5px] h-7 bg-foreground rounded-full pointer-events-none z-30 shadow-xs"
             ></div>
 
             <div
@@ -354,8 +354,8 @@ function onSplitScroll(sourceIdx: number) {
               :class="[
                 project.tracks.length > 1 && editingTabIdx !== idx ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
                 isSplitActive || project.activeLyricsTabIndex === idx
-                  ? 'bg-white border-slate-300 text-slate-900 shadow-2xs ring-1 ring-slate-200'
-                  : 'bg-slate-100/80 border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                  ? 'bg-card border-input text-foreground shadow-2xs ring-1 ring-border'
+                  : 'bg-surface-well/80 border-transparent text-muted-foreground hover:bg-surface-well hover:text-foreground',
                 isPointerDragging && pointerDragFromIdx === idx ? 'opacity-40' : '',
               ]"
               :title="
@@ -366,7 +366,7 @@ function onSplitScroll(sourceIdx: number) {
             >
               <GripVertical
                 v-if="project.tracks.length > 1 && editingTabIdx !== idx"
-                class="w-3.5 h-3.5 text-slate-400 shrink-0 -ml-1 touch-none"
+                class="w-3.5 h-3.5 text-ink-subtle shrink-0 -ml-1 touch-none"
               />
               <span
                 class="w-2.5 h-2.5 rounded-full shrink-0"
@@ -383,12 +383,12 @@ function onSplitScroll(sourceIdx: number) {
                   @blur="commitRenameTab"
                   @keydown.enter.prevent="commitRenameTab"
                   @keydown.escape.prevent="editingTabIdx = null"
-                  class="w-24 px-1.5 py-0 text-sm font-bold text-slate-900 bg-slate-50 border border-brand-purple rounded outline-none"
+                  class="w-24 px-1.5 py-0 text-sm font-bold text-foreground bg-surface-input border border-brand-purple rounded outline-none"
                 />
                 <button
                   type="button"
                   @mousedown.prevent="commitRenameTab"
-                  class="text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                  class="text-tint-emerald-icon hover:text-tint-emerald-fg cursor-pointer"
                   title="Save tab name"
                 >
                   <Check class="w-3.5 h-3.5" />
@@ -400,7 +400,7 @@ function onSplitScroll(sourceIdx: number) {
 
                 <span
                   v-if="project.tracks.length > 1"
-                  class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500"
+                  class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface-well text-muted-foreground"
                 >
                   {{ getSectionLabel(idx) }}
                 </span>
@@ -408,7 +408,7 @@ function onSplitScroll(sourceIdx: number) {
                 <button
                   type="button"
                   @click.stop="startRenameTab(idx)"
-                  class="text-slate-400 hover:text-slate-700 transition-opacity cursor-pointer"
+                  class="text-ink-subtle hover:text-foreground transition-opacity cursor-pointer"
                   :class="
                     isSplitActive || project.activeLyricsTabIndex === idx
                       ? 'opacity-100 lg:opacity-0 lg:group-hover:opacity-100'
@@ -424,7 +424,7 @@ function onSplitScroll(sourceIdx: number) {
                   v-if="!tr.isPrimary"
                   type="button"
                   @click.stop="project.removeLyricsTrack(idx)"
-                  class="text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                  class="text-ink-subtle hover:text-tint-red-icon transition-colors cursor-pointer"
                   title="Remove lyrics tab"
                 >
                   <X class="w-3.5 h-3.5" />
@@ -432,10 +432,10 @@ function onSplitScroll(sourceIdx: number) {
               </template>
             </div>
 
-            <!-- Vertical black cursor-like insertion bar after the last tab -->
+            <!-- Vertical cursor-like insertion bar after the last tab -->
             <div
               v-if="idx === project.tracks.length - 1 && showInsertionBarAt(project.tracks.length)"
-              class="absolute -right-[5px] top-1/2 -translate-y-1/2 w-[2.5px] h-7 bg-slate-950 rounded-full pointer-events-none z-30 shadow-xs"
+              class="absolute -right-[5px] top-1/2 -translate-y-1/2 w-[2.5px] h-7 bg-foreground rounded-full pointer-events-none z-30 shadow-xs"
             ></div>
           </div>
 
@@ -444,7 +444,7 @@ function onSplitScroll(sourceIdx: number) {
             v-if="project.tracks.length < 3"
             type="button"
             @click="project.addLyricsTrack()"
-            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-sm font-semibold text-brand-purple bg-purple-50/70 hover:bg-purple-100/80 border border-purple-200 transition-colors cursor-pointer"
+            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-sm font-semibold text-brand-ink bg-tint-purple hover:bg-tint-purple-hover border border-tint-purple-border transition-colors cursor-pointer"
             title="Add additional lyrics tab (max 3)"
           >
             <Plus class="w-3.5 h-3.5" />
@@ -461,8 +461,8 @@ function onSplitScroll(sourceIdx: number) {
             class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer"
             :class="
               project.syncSplitScroll
-                ? 'bg-sky-50 border-sky-300 text-sky-900'
-                : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                ? 'bg-tint-sky border-tint-sky-border text-tint-sky-fg'
+                : 'bg-card border-input text-ink-secondary hover:bg-surface-hover'
             "
             title="Synchronize vertical scrolling across split columns"
           >
@@ -470,15 +470,15 @@ function onSplitScroll(sourceIdx: number) {
             <span>Sync Scroll</span>
           </button>
 
-          <div class="inline-flex rounded-xl bg-slate-200/80 p-0.5">
+          <div class="inline-flex rounded-xl bg-surface-well p-0.5">
             <button
               type="button"
               @click="project.lyricsViewMode = 'full'"
               class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
               :class="
                 project.lyricsViewMode === 'full'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
               "
             >
               <Square class="w-3.5 h-3.5" />
@@ -490,8 +490,8 @@ function onSplitScroll(sourceIdx: number) {
               class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer"
               :class="
                 project.lyricsViewMode === 'split'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
               "
             >
               <Columns2 class="w-3.5 h-3.5" />
@@ -504,20 +504,20 @@ function onSplitScroll(sourceIdx: number) {
       <!-- FULL VIEW (Single active tab) -->
       <div v-if="!isSplitActive" class="flex-1 min-h-0 flex flex-col gap-3">
         <!-- Vocal Stem Row INSIDE the tab, just above the lyrics box -->
-        <div class="shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-          <div class="text-sm sm:text-base text-slate-700 min-w-0 flex-1">
+        <div class="shrink-0 bg-surface-subtle border border-border rounded-xl px-3 py-2.5 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div class="text-sm sm:text-base text-ink-secondary min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-semibold text-slate-900">Vocal Stem:</span>
-              <span v-if="activeTrack.isDecodingAudio" class="text-xs font-semibold text-brand-purple">
+              <span class="font-semibold text-foreground">Vocal Stem:</span>
+              <span v-if="activeTrack.isDecodingAudio" class="text-xs font-semibold text-brand-ink">
                 Analyzing audio…
               </span>
               <span v-else-if="activeTrack.vocalFileName" class="truncate font-medium">
                 {{ activeTrack.vocalFileName }}
               </span>
-              <span v-else-if="activeTrack.isPrimary" class="text-slate-500">
+              <span v-else-if="activeTrack.isPrimary" class="text-muted-foreground">
                 No audio file loaded
               </span>
-              <span v-else class="text-slate-500 text-sm">
+              <span v-else class="text-muted-foreground text-sm">
                 {{
                   activeTrack.timingMode === 'paired'
                     ? `Inherits timing from ${project.primaryTrack.name} (optional separate vocal)`
@@ -528,14 +528,14 @@ function onSplitScroll(sourceIdx: number) {
               <!-- Full-song detection badge + Skip option -->
               <span
                 v-if="activeTrack.needsStemSeparation && activeTrack.vocalFile"
-                class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-brand-purple"
+                class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint-purple text-brand-ink border border-tint-purple-border"
               >
                 <Sparkles class="w-3 h-3" />
                 <span>Full song · Needs stem extract</span>
                 <button
                   type="button"
                   @click="activeTrack.needsStemSeparation = false"
-                  class="underline underline-offset-2 text-slate-600 hover:text-slate-900 ml-0.5 cursor-pointer"
+                  class="underline underline-offset-2 text-ink-secondary hover:text-foreground ml-0.5 cursor-pointer"
                 >
                   Skip
                 </button>
@@ -543,12 +543,12 @@ function onSplitScroll(sourceIdx: number) {
             </div>
             <div
               v-if="activeTrack.vocalFilePath"
-              class="text-xs text-slate-500 font-mono truncate mt-0.5"
+              class="text-xs text-muted-foreground font-mono truncate mt-0.5"
               :title="activeTrack.vocalFilePath"
             >
               Path: {{ activeTrack.vocalFilePath }}
             </div>
-            <div v-if="activeTrack.audioError" class="text-xs font-medium text-red-600 mt-1">
+            <div v-if="activeTrack.audioError" class="text-xs font-medium text-tint-red-fg mt-1">
               {{ activeTrack.audioError }}
             </div>
           </div>
@@ -557,7 +557,7 @@ function onSplitScroll(sourceIdx: number) {
             <!-- Paired vs Duet Mode Pill (Non-primary tabs) -->
             <div
               v-if="!activeTrack.isPrimary"
-              class="inline-flex rounded-lg bg-slate-200/80 p-0.5"
+              class="inline-flex rounded-lg bg-surface-well p-0.5"
               title="Paired: stacks 1-to-1 with Main lyrics (multilingual/romanization). Duet: independent singer timing."
             >
               <button
@@ -566,8 +566,8 @@ function onSplitScroll(sourceIdx: number) {
                 class="px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer"
                 :class="
                   activeTrack.timingMode === 'paired'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-card text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground'
                 "
               >
                 Paired
@@ -579,7 +579,7 @@ function onSplitScroll(sourceIdx: number) {
                 :class="
                   activeTrack.timingMode === 'independent'
                     ? 'bg-brand-purple text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-muted-foreground hover:text-foreground'
                 "
               >
                 Duet
@@ -589,7 +589,7 @@ function onSplitScroll(sourceIdx: number) {
             <button
               type="button"
               @click="handleBrowseTrackVocal(project.activeLyricsTabIndex)"
-              class="inline-flex items-center justify-center flex-1 sm:flex-initial gap-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-sm px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center flex-1 sm:flex-initial gap-1.5 bg-card hover:bg-surface-hover text-foreground border border-input font-semibold text-sm px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer"
             >
               <Upload class="w-4 h-4" />
               <span>
@@ -607,7 +607,7 @@ function onSplitScroll(sourceIdx: number) {
               v-if="!activeTrack.isPrimary && activeTrack.vocalFile"
               type="button"
               @click="project.clearTrackVocalFile(project.activeLyricsTabIndex)"
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-red-600 hover:bg-red-50 border border-slate-200 transition-colors cursor-pointer"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-ink-secondary hover:text-tint-red-fg hover:bg-tint-red border border-border hover:border-tint-red-border transition-colors cursor-pointer"
               title="Remove separate vocal stem and use Main timing"
             >
               <X class="w-3.5 h-3.5" />
@@ -620,12 +620,12 @@ function onSplitScroll(sourceIdx: number) {
         <div class="flex-1 min-h-0 flex flex-col">
           <div class="shrink-0 flex items-center justify-between mb-1.5 gap-2">
             <div class="flex items-center gap-2.5">
-              <label for="basics-lyrics" class="text-lg font-bold text-slate-800">
+              <label for="basics-lyrics" class="text-lg font-bold text-foreground">
                 {{ activeTrack.name }}
               </label>
               <span
                 v-if="activeTrack.isPrimary && project.tracks.length > 1"
-                class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200"
+                class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-tint-sky text-tint-sky-fg border border-tint-sky-border"
               >
                 Main · {{ primaryLineCount }} lines
               </span>
@@ -634,8 +634,8 @@ function onSplitScroll(sourceIdx: number) {
                 class="text-xs font-semibold px-2 py-0.5 rounded-full"
                 :class="
                   getLineMatchStatus(project.activeLyricsTabIndex).matches
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    ? 'bg-tint-emerald text-tint-emerald-fg border border-tint-emerald-border'
+                    : 'bg-tint-amber text-tint-amber-fg border border-tint-amber-border'
                 "
               >
                 {{ getLineMatchStatus(project.activeLyricsTabIndex).count }} / {{ primaryLineCount }} lines
@@ -651,7 +651,7 @@ function onSplitScroll(sourceIdx: number) {
                     type="button"
                     @click="project.toSentenceCaseLyrics(project.activeLyricsTabIndex)"
                     aria-label="Sentence case"
-                    class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                    class="inline-flex items-center justify-center text-ink-secondary hover:text-brand-ink bg-surface-well hover:bg-tint-purple border border-border hover:border-tint-purple-border p-1.5 rounded-lg transition-colors cursor-pointer"
                   >
                     <CaseSensitive class="w-4 h-4" />
                   </button>
@@ -666,7 +666,7 @@ function onSplitScroll(sourceIdx: number) {
                     type="button"
                     @click="project.toUpperCaseLyrics(project.activeLyricsTabIndex)"
                     aria-label="Uppercase"
-                    class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                    class="inline-flex items-center justify-center text-ink-secondary hover:text-brand-ink bg-surface-well hover:bg-tint-purple border border-border hover:border-tint-purple-border p-1.5 rounded-lg transition-colors cursor-pointer"
                   >
                     <CaseUpper class="w-4 h-4" />
                   </button>
@@ -681,7 +681,7 @@ function onSplitScroll(sourceIdx: number) {
                     type="button"
                     @click="project.stripSectionHeaders(project.activeLyricsTabIndex)"
                     aria-label="Remove [Tags]"
-                    class="inline-flex items-center justify-center text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 p-1.5 rounded-lg transition-colors cursor-pointer"
+                    class="inline-flex items-center justify-center text-ink-secondary hover:text-brand-ink bg-surface-well hover:bg-tint-purple border border-border hover:border-tint-purple-border p-1.5 rounded-lg transition-colors cursor-pointer"
                   >
                     <Eraser class="w-4 h-4" />
                   </button>
@@ -701,7 +701,7 @@ function onSplitScroll(sourceIdx: number) {
                   ? 'Enter matching lyrics line-by-line (use - on a line to leave a slot blank)...'
                   : 'Enter duet lyrics for this singer...'
             "
-            class="flex-1 min-h-[260px] lg:min-h-[120px] w-full rounded-xl border border-slate-400 bg-white p-3 sm:p-4 text-base lg:text-lg font-mono leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none"
+            class="flex-1 min-h-[260px] lg:min-h-[120px] w-full rounded-xl border border-input bg-surface-input p-3 sm:p-4 text-base lg:text-lg font-mono leading-relaxed text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none"
           ></textarea>
         </div>
       </div>
@@ -715,22 +715,22 @@ function onSplitScroll(sourceIdx: number) {
         <div
           v-for="(tr, idx) in project.tracks"
           :key="`split-${tr.id}`"
-          class="h-[280px] sm:h-[320px] md:h-auto md:min-h-0 flex flex-col border border-slate-300 rounded-2xl bg-white overflow-hidden shadow-2xs"
+          class="h-[280px] sm:h-[320px] md:h-auto md:min-h-0 flex flex-col border border-input rounded-2xl bg-card overflow-hidden shadow-2xs"
         >
           <!-- Column Header -->
-          <div class="shrink-0 bg-slate-50 border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
+          <div class="shrink-0 bg-surface-subtle border-b border-border px-3 py-2 flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
               <span
                 class="w-2.5 h-2.5 rounded-full shrink-0"
                 :style="{ backgroundColor: tr.style.activeColor }"
               ></span>
-              <span class="font-bold text-sm text-slate-900 truncate">{{ tr.name }}</span>
-              <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600 shrink-0">
+              <span class="font-bold text-sm text-foreground truncate">{{ tr.name }}</span>
+              <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface-well text-muted-foreground shrink-0">
                 {{ getSectionLabel(idx) }}
               </span>
               <span
                 v-if="tr.isPrimary"
-                class="text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 shrink-0"
+                class="text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-tint-sky text-tint-sky-fg border border-tint-sky-border shrink-0"
               >
                 Main · {{ primaryLineCount }}
               </span>
@@ -739,8 +739,8 @@ function onSplitScroll(sourceIdx: number) {
                 class="text-[11px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
                 :class="
                   getLineMatchStatus(idx).matches
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    ? 'bg-tint-emerald text-tint-emerald-fg border border-tint-emerald-border'
+                    : 'bg-tint-amber text-tint-amber-fg border border-tint-amber-border'
                 "
               >
                 {{ getLineMatchStatus(idx).count }}/{{ primaryLineCount }}
@@ -748,15 +748,15 @@ function onSplitScroll(sourceIdx: number) {
               </span>
             </div>
 
-            <div v-if="!tr.isPrimary" class="inline-flex rounded-lg bg-slate-200/80 p-0.5 shrink-0">
+            <div v-if="!tr.isPrimary" class="inline-flex rounded-lg bg-surface-well p-0.5 shrink-0">
               <button
                 type="button"
                 @click="project.setTrackTimingMode(idx, 'paired')"
                 class="px-2 py-0.5 rounded-md text-[11px] font-bold transition-all cursor-pointer"
                 :class="
                   tr.timingMode === 'paired'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600'
+                    ? 'bg-card text-foreground shadow-2xs'
+                    : 'text-muted-foreground'
                 "
               >
                 Paired
@@ -768,7 +768,7 @@ function onSplitScroll(sourceIdx: number) {
                 :class="
                   tr.timingMode === 'independent'
                     ? 'bg-brand-purple text-white shadow-2xs'
-                    : 'text-slate-600'
+                    : 'text-muted-foreground'
                 "
               >
                 Duet
@@ -777,19 +777,19 @@ function onSplitScroll(sourceIdx: number) {
           </div>
 
           <!-- Compact Vocal Stem Strip + Per-Tab Utilities -->
-          <div class="shrink-0 px-3 py-1.5 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
+          <div class="shrink-0 px-3 py-1.5 border-b border-border bg-card flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0 flex-1">
               <button
                 type="button"
                 @click="handleBrowseTrackVocal(idx)"
-                class="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-800 shrink-0 cursor-pointer"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-input bg-surface-well hover:bg-surface-well-hover text-[11px] font-semibold text-foreground shrink-0 cursor-pointer"
                 :title="tr.vocalFilePath || tr.vocalFileName || 'Attach vocal audio file'"
               >
                 <Upload class="w-3 h-3" />
                 <span>{{ tr.isPrimary ? 'Vocal' : tr.vocalFile ? 'Replace' : 'Attach Vocal' }}</span>
               </button>
               <span
-                class="text-[11px] text-slate-500 truncate"
+                class="text-[11px] text-muted-foreground truncate"
                 :title="tr.vocalFilePath || tr.vocalFileName"
               >
                 {{
@@ -800,7 +800,7 @@ function onSplitScroll(sourceIdx: number) {
               </span>
               <span
                 v-if="tr.needsStemSeparation && tr.vocalFile"
-                class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-brand-purple shrink-0"
+                class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-tint-purple text-brand-ink shrink-0"
                 title="Full song detected — click Extract Vocals & Re-Sync above"
               >
                 Full
@@ -809,7 +809,7 @@ function onSplitScroll(sourceIdx: number) {
                 v-if="!tr.isPrimary && tr.vocalFile"
                 type="button"
                 @click="project.clearTrackVocalFile(idx)"
-                class="text-slate-400 hover:text-red-600 shrink-0 cursor-pointer"
+                class="text-ink-subtle hover:text-tint-red-icon shrink-0 cursor-pointer"
                 title="Clear vocal file"
               >
                 <X class="w-3 h-3" />
@@ -823,7 +823,7 @@ function onSplitScroll(sourceIdx: number) {
                     type="button"
                     @click="project.toSentenceCaseLyrics(idx)"
                     aria-label="Sentence case"
-                    class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
+                    class="p-1 rounded-md text-ink-secondary hover:text-brand-ink bg-surface-well hover:bg-tint-purple transition-colors cursor-pointer"
                   >
                     <CaseSensitive class="w-3.5 h-3.5" />
                   </button>
@@ -836,7 +836,7 @@ function onSplitScroll(sourceIdx: number) {
                     type="button"
                     @click="project.toUpperCaseLyrics(idx)"
                     aria-label="Uppercase"
-                    class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
+                    class="p-1 rounded-md text-ink-secondary hover:text-brand-ink bg-surface-well hover:bg-tint-purple transition-colors cursor-pointer"
                   >
                     <CaseUpper class="w-3.5 h-3.5" />
                   </button>
@@ -849,7 +849,7 @@ function onSplitScroll(sourceIdx: number) {
                     type="button"
                     @click="project.stripSectionHeaders(idx)"
                     aria-label="Remove [Tags]"
-                    class="p-1 rounded-md text-slate-600 hover:text-brand-purple bg-slate-100 hover:bg-purple-50 transition-colors cursor-pointer"
+                    class="p-1 rounded-md text-ink-secondary hover:text-brand-ink bg-surface-well hover:bg-tint-purple transition-colors cursor-pointer"
                   >
                     <Eraser class="w-3.5 h-3.5" />
                   </button>
@@ -860,10 +860,10 @@ function onSplitScroll(sourceIdx: number) {
           </div>
 
           <!-- Line-Numbered Scroll-Synced Textarea -->
-          <div class="flex-1 min-h-0 flex overflow-hidden bg-white">
+          <div class="flex-1 min-h-0 flex overflow-hidden bg-surface-input">
             <div
               :ref="(el) => { splitGutterRefs[idx] = el as HTMLDivElement | null; }"
-              class="w-9 shrink-0 overflow-hidden bg-slate-50/80 border-r border-slate-200 py-3 px-1 text-right font-mono text-xs leading-[1.625rem] text-slate-400 select-none"
+              class="w-9 shrink-0 overflow-hidden bg-surface-subtle border-r border-border py-3 px-1 text-right font-mono text-xs leading-[1.625rem] text-ink-subtle select-none"
               aria-hidden="true"
             >
               <div v-for="ln in getAllLineNumbers(tr.rawLyrics)" :key="ln">
@@ -882,7 +882,7 @@ function onSplitScroll(sourceIdx: number) {
                     ? 'Matching line-by-line lyrics...'
                     : 'Duet part lyrics...'
               "
-              class="flex-1 min-w-0 h-full px-3 py-3 text-sm font-mono leading-[1.625rem] text-slate-900 bg-white focus:outline-none resize-none overflow-auto whitespace-pre"
+              class="flex-1 min-w-0 h-full px-3 py-3 text-sm font-mono leading-[1.625rem] text-foreground placeholder:text-ink-subtle bg-surface-input focus:outline-none resize-none overflow-auto whitespace-pre"
             ></textarea>
           </div>
         </div>
@@ -892,7 +892,7 @@ function onSplitScroll(sourceIdx: number) {
     <!-- Floating dragged tab ghost under cursor -->
     <div
       v-if="isPointerDragging && pointerDragFromIdx !== null && dragGhostPos"
-      class="fixed pointer-events-none z-50 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-bold bg-white border border-slate-300 text-slate-900 shadow-lg opacity-90 -translate-x-1/2 -translate-y-1/2"
+      class="fixed pointer-events-none z-50 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-bold bg-card border border-input text-foreground shadow-lg opacity-90 -translate-x-1/2 -translate-y-1/2"
       :style="{ left: `${dragGhostPos.x}px`, top: `${dragGhostPos.y}px` }"
     >
       <span

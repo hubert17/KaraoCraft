@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import { useTheme } from './composables/useTheme';
 import { useProjectStore } from './stores/projectStore';
 import { useWebServerStore } from './stores/webServerStore';
 import { initPlatformRuntime, platformModeRef } from '@/services/platform';
@@ -23,6 +24,9 @@ import FirstRunSetupModal from './components/FirstRunSetupModal.vue';
 import WebServerModal from './components/WebServerModal.vue';
 import WebAuthGate from './components/WebAuthGate.vue';
 import { TooltipProvider } from '@/components/ui/tooltip';
+
+const { initTheme } = useTheme();
+initTheme();
 
 const project = useProjectStore();
 const webServer = useWebServerStore();
@@ -118,7 +122,7 @@ onBeforeUnmount(() => {
   <TooltipProvider :delay-duration="300">
     <WebAuthGate v-if="showWebAuthGate" @unlocked="onWebUnlocked" />
 
-    <div v-else class="h-dvh w-full flex flex-col bg-white text-slate-900 overflow-hidden">
+    <div v-else class="h-dvh w-full flex flex-col bg-background text-foreground overflow-hidden">
       <!-- Top Musical Staff Header -->
       <HeaderBar />
 
@@ -129,7 +133,7 @@ onBeforeUnmount(() => {
       <div v-else class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         <EditorSidebar />
 
-        <main class="flex-1 min-w-0 min-h-0 overflow-hidden bg-white">
+        <main class="flex-1 min-w-0 min-h-0 overflow-hidden bg-background">
           <BasicsPage v-if="project.activeTab === 'basics'" />
           <OptionsPage v-else-if="project.activeTab === 'options'" />
           <TimingsEditor v-else-if="project.activeTab === 'line-timings'" mode="line" />

@@ -99,74 +99,74 @@ async function startAutoInstall() {
   >
     <DialogContent
       :show-close-button="!isInstalling"
-      class="sm:max-w-lg flex flex-col max-h-[85vh] overflow-hidden p-0 rounded-2xl bg-white border-slate-200 text-slate-900 shadow-2xl gap-0"
+      class="sm:max-w-lg flex flex-col max-h-[85vh] overflow-hidden p-0 rounded-2xl bg-card border-border text-foreground shadow-2xl gap-0"
       @interact-outside="(e) => { if (isInstalling) e.preventDefault(); }"
       @escape-key-down="(e) => { if (isInstalling) e.preventDefault(); }"
     >
       <!-- Sticky Header -->
-      <DialogHeader class="shrink-0 px-7 pt-6 pb-4 pr-14 border-b border-slate-200 bg-white text-left gap-0">
-        <div class="inline-flex items-center gap-1.5 text-brand-purple font-bold text-xs uppercase tracking-wider mb-1">
+      <DialogHeader class="shrink-0 px-7 pt-6 pb-4 pr-14 border-b border-border bg-card text-left gap-0">
+        <div class="inline-flex items-center gap-1.5 text-brand-ink font-bold text-xs uppercase tracking-wider mb-1">
           <Sparkles class="w-4 h-4" />
           <span>First-Run Studio Setup</span>
         </div>
-        <DialogTitle class="text-2xl font-bold text-slate-900">
+        <DialogTitle class="text-2xl font-bold text-foreground">
           Install AI Sync &amp; Video Engines
         </DialogTitle>
       </DialogHeader>
 
       <!-- Scrollable Body -->
-      <div class="flex-1 min-h-0 overflow-y-auto px-7 py-5 space-y-4 text-sm text-slate-600 leading-relaxed">
-        <DialogDescription class="text-sm text-slate-600 leading-relaxed">
+      <div class="flex-1 min-h-0 overflow-y-auto px-7 py-5 space-y-4 text-sm text-ink-secondary leading-relaxed">
+        <DialogDescription class="text-sm text-ink-secondary leading-relaxed">
           To automatically extract vocals &amp; instrumentals, synchronize lyrics, and export 1080p MP4 karaoke videos, KaraoCraft can download and configure its local AI engines in the background (one-time setup):
         </DialogDescription>
 
         <!-- Status Checklist -->
         <div class="space-y-2.5">
-          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div class="bg-surface-subtle border border-border rounded-xl p-3.5 flex items-center justify-between gap-3">
             <div>
-              <div class="font-bold text-slate-900">1. FFmpeg Video Engine</div>
-              <div class="text-xs text-slate-500">MP4 video rendering &amp; subtitle burn-in</div>
+              <div class="font-bold text-foreground">1. FFmpeg Video Engine</div>
+              <div class="text-xs text-muted-foreground">MP4 video rendering &amp; subtitle burn-in</div>
             </div>
             <span
               class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
               :class="
                 project.systemCaps.ffmpegAvailable
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-800'
+                  ? 'bg-tint-emerald text-tint-emerald-fg'
+                  : 'bg-tint-amber text-tint-amber-fg'
               "
             >
               {{ project.systemCaps.ffmpegAvailable ? 'Ready' : 'Will Install' }}
             </span>
           </div>
 
-          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div class="bg-surface-subtle border border-border rounded-xl p-3.5 flex items-center justify-between gap-3">
             <div>
-              <div class="font-bold text-slate-900">2. AI Phonetic Aligner (MMS_FA)</div>
-              <div class="text-xs text-slate-500">Python 3.12 runtime, PyTorch Audio, uroman &amp; pykakasi</div>
+              <div class="font-bold text-foreground">2. AI Phonetic Aligner (MMS_FA)</div>
+              <div class="text-xs text-muted-foreground">Python 3.12 runtime, PyTorch Audio, uroman &amp; pykakasi</div>
             </div>
             <span
               class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
               :class="
                 project.systemCaps.alignerAvailable
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-800'
+                  ? 'bg-tint-emerald text-tint-emerald-fg'
+                  : 'bg-tint-amber text-tint-amber-fg'
               "
             >
               {{ project.systemCaps.alignerAvailable ? 'Ready' : 'Will Install' }}
             </span>
           </div>
 
-          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div class="bg-surface-subtle border border-border rounded-xl p-3.5 flex items-center justify-between gap-3">
             <div>
-              <div class="font-bold text-slate-900">3. AI Stem Separator (BS-Roformer)</div>
-              <div class="text-xs text-slate-500">Built-in vocal, instrumental &amp; backing vocal extraction on Apple GPU</div>
+              <div class="font-bold text-foreground">3. AI Stem Separator (BS-Roformer)</div>
+              <div class="text-xs text-muted-foreground">Built-in vocal, instrumental &amp; backing vocal extraction on Apple GPU</div>
             </div>
             <span
               class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
               :class="
                 project.systemCaps.separatorAvailable
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-800'
+                  ? 'bg-tint-emerald text-tint-emerald-fg'
+                  : 'bg-tint-amber text-tint-amber-fg'
               "
             >
               {{ project.systemCaps.separatorAvailable ? 'Ready' : 'Will Install' }}
@@ -175,36 +175,36 @@ async function startAutoInstall() {
         </div>
 
         <!-- Live Progress Bar -->
-        <div v-if="isInstalling || installCompleted" class="bg-purple-50 border border-purple-200 rounded-xl p-4 space-y-2">
-          <div class="flex items-center justify-between text-xs font-semibold text-brand-purple">
+        <div v-if="isInstalling || installCompleted" class="bg-tint-purple border border-tint-purple-border rounded-xl p-4 space-y-2">
+          <div class="flex items-center justify-between text-xs font-semibold text-brand-ink">
             <span class="flex items-center gap-2">
               <Loader2 v-if="isInstalling" class="w-4 h-4 animate-spin" />
-              <CheckCircle2 v-else class="w-4 h-4 text-emerald-600" />
+              <CheckCircle2 v-else class="w-4 h-4 text-tint-emerald-icon" />
               <span>{{ progressMessage }}</span>
             </span>
             <span>{{ progressPercent }}%</span>
           </div>
-          <Progress :model-value="progressPercent" class="h-2 bg-purple-200/70" />
+          <Progress :model-value="progressPercent" class="h-2 bg-tint-purple-border/60" />
         </div>
 
         <!-- Error Banner -->
         <div
           v-if="installError"
-          class="bg-red-50 border border-red-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-red-800 select-text"
+          class="bg-tint-red border border-tint-red-border rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-tint-red-fg select-text"
         >
-          <AlertCircle class="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+          <AlertCircle class="w-4 h-4 text-tint-red-icon shrink-0 mt-0.5" />
           <div>{{ installError }}</div>
         </div>
       </div>
 
       <!-- Sticky Footer -->
-      <DialogFooter class="shrink-0 px-7 py-4 border-t border-slate-200 bg-slate-50/70 flex-row items-center justify-between sm:justify-between gap-3">
+      <DialogFooter class="shrink-0 px-7 py-4 border-t border-border bg-surface-subtle flex-row items-center justify-between sm:justify-between gap-3">
         <Button
           type="button"
           variant="ghost"
           :disabled="isInstalling"
           @click="showModal = false"
-          class="text-sm font-semibold text-slate-500 hover:text-slate-800 px-3 py-2 h-auto rounded-xl"
+          class="text-sm font-semibold text-muted-foreground hover:text-foreground px-3 py-2 h-auto rounded-xl"
         >
           Skip for Now
         </Button>

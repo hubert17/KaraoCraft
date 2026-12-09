@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { useTheme } from '@/composables/useTheme';
 import { useProjectStore } from '../stores/projectStore';
 import { audioEngine } from '../services/audioEngine';
 import { formatShortcut } from '@/services/platform';
@@ -22,6 +23,7 @@ const props = defineProps<{
 }>();
 
 const project = useProjectStore();
+const { isDark } = useTheme();
 
 const activeTimingTrack = computed(
   () => project.tracks[project.activeTimingTrackIndex] ?? project.tracks[0]
@@ -291,7 +293,7 @@ watch(playingLineIdx, (activeIdx) => {
   }
 });
 
-watch([viewStartSec, pixelsPerSec, viewportWidth, canvasHeight, canvasItemsRevision, activePeaks], () => {
+watch([viewStartSec, pixelsPerSec, viewportWidth, canvasHeight, canvasItemsRevision, activePeaks, isDark], () => {
   drawWaveform();
 });
 
@@ -648,20 +650,43 @@ function drawWaveform() {
   ctx.save();
   ctx.scale(dpr, dpr);
 
-  // 1. Neutral background (unassigned/gap regions — matches Croonify light gray-slate)
-  ctx.fillStyle = '#e5e9ee';
+  const dark = isDark.value;
+  const palette = dark
+    ? {
+        bg: '#14171a',
+        region: '#182c3d',
+        selected: '#1f3f58',
+        boundary: '#2c4b66',
+        selectedBoundary: '#38bdf8',
+        zeroLine: '#2c4459',
+        wave: '#38a8f0',
+        ruler: '#8b95a5',
+      }
+    : {
+        bg: '#e5e9ee',
+        region: '#d6eaf8',
+        selected: '#bfe3fb',
+        boundary: '#ffffff',
+        selectedBoundary: '#0284c7',
+        zeroLine: '#94b8d0',
+        wave: '#1f82c4',
+        ruler: '#475569',
+      };
+
+  // 1. Neutral background (unassigned/gap regions)
+  ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, w, h);
 
-  // 2. Active timed regions shaded in pale sky blue (Slides 6 & 7)
+  // 2. Active timed regions shaded in sky blue
   for (const it of visibleItems.value) {
     const x1 = Math.max(0, timeToX(it.startSec));
     const x2 = Math.min(w, timeToX(it.endSec));
     if (x2 > x1) {
-      ctx.fillStyle = it.isSelected ? '#bfe3fb' : '#d6eaf8';
+      ctx.fillStyle = it.isSelected ? palette.selected : palette.region;
       ctx.fillRect(x1, 0, x2 - x1, h);
 
       // Crisp boundary lines
-      ctx.strokeStyle = it.isSelected ? '#0284c7' : '#ffffff';
+      ctx.strokeStyle = it.isSelected ? palette.selectedBoundary : palette.boundary;
       ctx.lineWidth = it.isSelected ? 1.5 : 1;
       ctx.beginPath();
       ctx.moveTo(x1, 0);
@@ -674,21 +699,21 @@ function drawWaveform() {
 
   // 3. Center zero-crossing reference line
   const midY = h * 0.5;
-  ctx.strokeStyle = '#94b8d0';
+  ctx.strokeStyle = palette.zeroLine;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, midY);
   ctx.lineTo(w, midY);
   ctx.stroke();
 
-  // 4. Real Vocal Stem Waveform in crisp ocean blue (#1f82c4)
+  // 4. Real Vocal Stem Waveform
   const peaks = activePeaks.value;
   const pps = activePeaksPerSecond.value || 120;
 
   if (peaks && peaks.length > 0) {
     const totalBuckets = peaks.length / 2;
     const ampRadius = h * 0.44;
-    ctx.fillStyle = '#1f82c4';
+    ctx.fillStyle = palette.wave;
 
     for (let px = 0; px < w; px++) {
       const t0 = xToTime(px);
@@ -724,7 +749,7 @@ function drawWaveform() {
   const span = viewSpanSec.value;
   const tickStep = span > 25 ? 5 : span > 10 ? 2 : 1;
   const firstTick = Math.ceil(viewStartSec.value / tickStep) * tickStep;
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = palette.ruler;
   ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
   for (let sec = firstTick; sec <= viewEndSec.value; sec += tickStep) {
     const tx = timeToX(sec);
@@ -816,11 +841,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col bg-white px-3 py-2.5 sm:px-5 sm:py-3 lg:px-6 lg:py-4 gap-2 sm:gap-3 lg:gap-3.5 overflow-hidden select-none pb-safe">
+  <div class="h-full flex flex-col bg-background px-3 py-2.5 sm:px-5 sm:py-3 lg:px-6 lg:py-4 gap-2 sm:gap-3 lg:gap-3.5 overflow-hidden select-none pb-safe">
     <!-- MULTI-LYRICS TRACK SWITCHER BAR (visible when 2 or 3 tabs exist) -->
     <div
       v-if="project.tracks.length > 1"
-      class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2"
+      class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-surface-subtle border border-border rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2"
     >
       <div class="flex flex-wrap items-center gap-1.5">
         <button
@@ -831,8 +856,8 @@ onUnmounted(() => {
           class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer"
           :class="
             project.activeTimingTrackIndex === idx
-              ? 'bg-white text-slate-900 border-slate-300 shadow-2xs ring-1 ring-slate-200'
-              : 'bg-transparent text-slate-600 border-transparent hover:bg-slate-200/60 hover:text-slate-900'
+              ? 'bg-card text-foreground border-input shadow-2xs ring-1 ring-border'
+              : 'bg-transparent text-muted-foreground border-transparent hover:bg-surface-hover hover:text-foreground'
           "
         >
           <span
@@ -842,18 +867,18 @@ onUnmounted(() => {
           <span>{{ tr.name }}</span>
           <Mic
             v-if="tr.vocalFile"
-            class="w-3 h-3 text-emerald-600 shrink-0"
+            class="w-3 h-3 text-tint-emerald-icon shrink-0"
             :title="`Dedicated vocal: ${tr.vocalFileName}`"
           />
           <span
             v-if="tr.isPrimary"
-            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200"
+            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-tint-sky text-tint-sky-fg border border-tint-sky-border"
           >
             Main
           </span>
           <span
             v-else
-            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200/75 text-slate-700"
+            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface-well text-ink-secondary"
           >
             {{ tr.timingMode === 'paired' ? 'Paired' : 'Duet' }}
           </span>
@@ -863,7 +888,7 @@ onUnmounted(() => {
       <div class="flex items-center gap-2">
         <span
           v-if="activeTimingTrack.vocalFileName"
-          class="hidden sm:inline text-[11px] font-mono text-slate-500 truncate max-w-[200px]"
+          class="hidden sm:inline text-[11px] font-mono text-muted-foreground truncate max-w-[200px]"
           :title="activeTimingTrack.vocalFileName"
         >
           {{ activeTimingTrack.vocalFileName }}
@@ -876,7 +901,7 @@ onUnmounted(() => {
           :class="
             project.monitorAllVocalsInTimings
               ? 'bg-brand-purple text-white border-brand-purple shadow-2xs'
-              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              : 'bg-card text-ink-secondary border-input hover:bg-surface-hover'
           "
           title="Hear all vocal stems mixed together while editing timings"
         >
@@ -889,9 +914,9 @@ onUnmounted(() => {
     <!-- TOP HALF: Centered Scrollable Lyric List (Slides 6 & 7) -->
     <div
       ref="lyricScrollRef"
-      class="flex-1 min-h-[120px] sm:min-h-[160px] lg:min-h-[190px] overflow-y-auto border border-slate-300 rounded-xl bg-white px-2.5 sm:px-4 lg:px-5 py-2 lg:py-3 shadow-2xs"
+      class="flex-1 min-h-[120px] sm:min-h-[160px] lg:min-h-[190px] overflow-y-auto border border-input rounded-xl bg-card px-2.5 sm:px-4 lg:px-5 py-2 lg:py-3 shadow-2xs"
     >
-      <div v-if="activeLines.length === 0" class="h-full flex items-center justify-center text-center text-sm sm:text-lg text-slate-400 px-3">
+      <div v-if="activeLines.length === 0" class="h-full flex items-center justify-center text-center text-sm sm:text-lg text-ink-subtle px-3">
         No lyrics synced yet for {{ activeTimingTrack.name }}. Paste lyrics on Basics and click Apply &amp; Re-Sync.
       </div>
 
@@ -899,17 +924,17 @@ onUnmounted(() => {
         <!-- Blank Stanza Separator Row (matches Croonify's empty rule row between stanzas!) -->
         <div
           v-if="line.stanzaBreakBefore"
-          class="h-8 border-b border-slate-200"
+          class="h-8 border-b border-border"
         ></div>
 
         <!-- Lyric Row -->
         <div
           :data-line-row="lIdx"
-          class="relative py-2.5 border-b border-slate-200 flex items-center justify-center text-center transition-colors"
+          class="relative py-2.5 border-b border-border flex items-center justify-center text-center transition-colors"
           :class="
             mode === 'line'
-              ? 'cursor-pointer hover:bg-slate-50'
-              : 'hover:bg-slate-50/70'
+              ? 'cursor-pointer hover:bg-surface-hover/70'
+              : 'hover:bg-surface-hover/50'
           "
           @click="mode === 'line' ? selectLineFromList(lIdx) : undefined"
           @dblclick="focusLineInWaveform(lIdx)"
@@ -920,7 +945,7 @@ onUnmounted(() => {
             class="absolute left-1.5 sm:left-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1.5"
           >
             <span
-              class="min-w-[22px] sm:min-w-[26px] px-1.5 sm:px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 text-xs sm:text-sm font-bold text-center"
+              class="min-w-[22px] sm:min-w-[26px] px-1.5 sm:px-2 py-0.5 rounded-md bg-surface-well text-foreground text-xs sm:text-sm font-bold text-center"
               :title="`Screen Frame ${line.frameIndex + 1}`"
             >
               {{ line.frameIndex + 1 }}
@@ -934,20 +959,20 @@ onUnmounted(() => {
               class="text-base sm:text-[19px] leading-snug px-2.5 sm:px-3 py-0.5 rounded-md transition-colors"
               :class="
                 project.activeLineIndexAtPlayhead === lIdx || project.selectedLineIndex === lIdx
-                  ? 'bg-[#3dbeff] text-slate-950 font-semibold'
-                  : 'text-slate-900 font-medium'
+                  ? 'bg-croonify-sky text-slate-950 font-semibold'
+                  : 'text-foreground font-medium'
               "
             >
               {{ line.text }}
             </span>
-            <span v-else class="text-sm italic text-slate-400 px-3 py-0.5">
+            <span v-else class="text-sm italic text-ink-subtle px-3 py-0.5">
               (Silent / blank slot)
             </span>
 
             <div
               v-for="sub in getPairedSubLines(lIdx)"
               :key="`${line.id}-${sub.name}`"
-              class="inline-flex items-center gap-1.5 text-xs text-slate-500"
+              class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
             >
               <span
                 class="w-1.5 h-1.5 rounded-full shrink-0"
@@ -959,7 +984,7 @@ onUnmounted(() => {
 
           <!-- WORD TIMINGS MODE TOKENS -->
           <div v-else class="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 px-10 sm:px-14">
-            <span v-if="line.words.length === 0" class="text-sm italic text-slate-400">
+            <span v-if="line.words.length === 0" class="text-sm italic text-ink-subtle">
               (Silent / blank slot)
             </span>
             <button
@@ -971,8 +996,8 @@ onUnmounted(() => {
               :class="
                 playingWordId === word.id ||
                 project.selectedWordId === word.id
-                  ? 'bg-[#3dbeff] text-slate-950 font-semibold'
-                  : 'text-slate-900 font-medium hover:bg-slate-100'
+                  ? 'bg-croonify-sky text-slate-950 font-semibold'
+                  : 'text-foreground font-medium hover:bg-surface-hover'
               "
             >
               {{ word.text }}
@@ -985,7 +1010,7 @@ onUnmounted(() => {
             @click.stop="focusLineInWaveform(lIdx)"
             title="Jump waveform to line start"
             aria-label="Jump waveform to line start"
-            class="absolute right-1.5 sm:right-2 top-1/2 -translate-y-1/2 text-[11px] sm:text-xs font-mono text-slate-400 hover:text-brand-purple hover:bg-purple-50 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+            class="absolute right-1.5 sm:right-2 top-1/2 -translate-y-1/2 text-[11px] sm:text-xs font-mono text-ink-subtle hover:text-brand-ink hover:bg-tint-purple px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
           >
             {{ formatClock(line.startSec) }}
           </button>
@@ -1000,7 +1025,7 @@ onUnmounted(() => {
       @wheel="onTimelineWheel"
     >
       <!-- Live Drag Readout Pill -->
-      <div class="min-h-5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] sm:text-xs text-slate-500">
+      <div class="min-h-5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] sm:text-xs text-muted-foreground">
         <span class="sm:hidden">
           {{
             mode === 'line'
@@ -1015,7 +1040,7 @@ onUnmounted(() => {
               : 'Drag word capsules or edges to fine-tune syllable timing • Scroll horizontally to pan'
           }}
         </span>
-        <span v-if="activeDragInfo" class="font-mono font-semibold text-brand-purple bg-purple-50 px-2.5 py-0.5 rounded-full">
+        <span v-if="activeDragInfo" class="font-mono font-semibold text-brand-ink bg-tint-purple px-2.5 py-0.5 rounded-full">
           {{ activeDragInfo }}
         </span>
       </div>
@@ -1028,8 +1053,8 @@ onUnmounted(() => {
           class="absolute top-1 h-8 rounded-full border flex items-center justify-center overflow-hidden shadow-2xs transition-colors group touch-none"
           :class="
             isItemPlaying(item) || item.isSelected
-              ? 'bg-[#3dbeff] border-[#0284c7] text-slate-950 font-semibold z-10'
-              : 'bg-[#f4f6f8] hover:bg-[#e8eef5] border-slate-300 text-slate-900 font-medium'
+              ? 'bg-croonify-sky border-[var(--croonify-sky-border)] text-slate-950 font-semibold z-10'
+              : 'bg-surface-well hover:bg-surface-well-hover border-input text-foreground font-medium'
           "
           :style="{
             left: `${timeToX(item.startSec)}px`,
@@ -1040,7 +1065,7 @@ onUnmounted(() => {
           <!-- Left Resize Handle -->
           <div
             @pointerdown.stop="startItemDrag(item, 'start', $event)"
-            class="absolute left-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-slate-900/15 z-20 touch-none"
+            class="absolute left-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-foreground/15 z-20 touch-none"
             title="Drag start time"
           ></div>
 
@@ -1052,14 +1077,14 @@ onUnmounted(() => {
           <!-- Right Resize Handle -->
           <div
             @pointerdown.stop="startItemDrag(item, 'end', $event)"
-            class="absolute right-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-slate-900/15 z-20 touch-none"
+            class="absolute right-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-foreground/15 z-20 touch-none"
             title="Drag end time"
           ></div>
         </div>
       </div>
 
       <!-- 2. High-DPI Blue Vocal Waveform Canvas + GPU Playhead Overlay -->
-      <div class="relative w-full rounded-lg overflow-hidden border border-slate-300">
+      <div class="relative w-full rounded-lg overflow-hidden border border-input">
         <canvas
           ref="canvasRef"
           class="block w-full touch-none"
@@ -1070,7 +1095,7 @@ onUnmounted(() => {
         ></canvas>
         <div
           v-if="playheadX >= -2 && playheadX <= viewportWidth + 2"
-          class="pointer-events-none absolute top-0 bottom-0 left-0 w-[2px] bg-[#dc2626] will-change-transform"
+          class="pointer-events-none absolute top-0 bottom-0 left-0 w-[2px] bg-[#dc2626] dark:bg-[#f87171] will-change-transform"
           :style="{ transform: `translate3d(${playheadX - 1}px, 0, 0)` }"
         ></div>
       </div>
@@ -1083,11 +1108,11 @@ onUnmounted(() => {
         @pointerdown="onMinimapPointerDown"
       >
         <div
-          class="relative w-full h-4 sm:h-3.5 bg-slate-100 hover:bg-slate-200/80 rounded-full border border-slate-200 overflow-hidden"
+          class="relative w-full h-4 sm:h-3.5 bg-surface-well hover:bg-surface-well-hover rounded-full border border-border overflow-hidden"
         >
           <!-- Viewport Window Thumb -->
           <div
-            class="absolute top-0 bottom-0 bg-sky-300/70 border-x border-sky-500 rounded-full"
+            class="absolute top-0 bottom-0 bg-sky-300/70 border-x border-sky-500 dark:bg-sky-400/35 dark:border-sky-400/80 rounded-full"
             :style="{
               left: `${(viewStartSec / project.duration) * 100}%`,
               width: `${Math.min(100, (viewSpanSec / project.duration) * 100)}%`,
@@ -1095,7 +1120,7 @@ onUnmounted(() => {
           ></div>
           <!-- Playhead Dot on Minimap -->
           <div
-            class="absolute top-0 bottom-0 w-0.5 bg-red-600"
+            class="absolute top-0 bottom-0 w-0.5 bg-[#dc2626] dark:bg-[#f87171]"
             :style="{ left: `${(project.currentTime / project.duration) * 100}%` }"
           ></div>
         </div>
@@ -1113,7 +1138,7 @@ onUnmounted(() => {
                 type="button"
                 :disabled="project.undoStack.length === 0"
                 @click="project.undo()"
-                class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-xs sm:text-sm font-semibold text-slate-800 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-input bg-card hover:bg-surface-hover disabled:opacity-40 text-xs sm:text-sm font-semibold text-foreground transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <Undo2 class="w-4 h-4" />
                 <span>Undo</span>
@@ -1128,9 +1153,9 @@ onUnmounted(() => {
             <button
               type="button"
               @click="project.tapSyncCurrentLine()"
-              class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-xs sm:text-sm font-semibold text-sky-950 transition-colors cursor-pointer"
+              class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-tint-sky-border bg-tint-sky hover:bg-tint-sky-hover text-xs sm:text-sm font-semibold text-tint-sky-fg transition-colors cursor-pointer"
             >
-              <Hand class="w-4 h-4 text-sky-600" />
+              <Hand class="w-4 h-4 text-tint-sky-icon" />
               <span>Tap Start (T)</span>
             </button>
           </TooltipTrigger>
@@ -1146,7 +1171,7 @@ onUnmounted(() => {
               >
                 <SelectTrigger
                   aria-label="Playback Speed"
-                  class="h-8.5 w-[112px] sm:w-[130px] rounded-lg border-slate-300 bg-white px-2 sm:px-2.5 text-xs sm:text-sm font-semibold text-slate-800 cursor-pointer"
+                  class="h-8.5 w-[112px] sm:w-[130px] rounded-lg border-input bg-surface-input px-2 sm:px-2.5 text-xs sm:text-sm font-semibold text-foreground cursor-pointer"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -1170,7 +1195,7 @@ onUnmounted(() => {
               type="button"
               @click="project.togglePlay()"
               aria-label="Play / Pause"
-              class="w-11 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 flex items-center justify-center text-slate-900 shadow-2xs transition-colors cursor-pointer"
+              class="w-11 h-9 rounded-lg border border-input bg-card hover:bg-surface-hover flex items-center justify-center text-foreground shadow-2xs transition-colors cursor-pointer"
             >
               <Pause v-if="project.isPlaying" class="w-5 h-5 fill-current" />
               <Play v-else class="w-5 h-5 fill-current ml-0.5" />
@@ -1179,21 +1204,21 @@ onUnmounted(() => {
           <TooltipContent>Play / Pause (Spacebar)</TooltipContent>
         </Tooltip>
 
-        <span class="font-mono text-sm sm:text-base font-semibold text-slate-700 min-w-0 lg:min-w-[140px] tabular-nums">
+        <span class="font-mono text-sm sm:text-base font-semibold text-ink-secondary min-w-0 lg:min-w-[140px] tabular-nums">
           {{ formatClock(project.currentTime) }}
-          <span class="text-slate-400 font-normal">/ {{ formatClock(project.duration) }}</span>
+          <span class="text-ink-subtle font-normal">/ {{ formatClock(project.duration) }}</span>
         </span>
       </div>
 
       <!-- Right Zoom - / + Buttons (Slides 6 & 7) -->
-      <div class="order-1 lg:order-3 inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden shadow-2xs shrink-0">
+      <div class="order-1 lg:order-3 inline-flex items-center rounded-lg border border-input bg-card overflow-hidden shadow-2xs shrink-0">
         <Tooltip>
           <TooltipTrigger as-child>
             <button
               type="button"
               @click="zoomBy(0.75)"
               aria-label="Zoom Out Waveform"
-              class="w-9 h-9 flex items-center justify-center hover:bg-slate-100 text-slate-900 border-r border-slate-300 transition-colors cursor-pointer"
+              class="w-9 h-9 flex items-center justify-center hover:bg-surface-hover text-foreground border-r border-input transition-colors cursor-pointer"
             >
               <Minus class="w-4 h-4" />
             </button>
@@ -1206,7 +1231,7 @@ onUnmounted(() => {
               type="button"
               @click="zoomBy(1.33)"
               aria-label="Zoom In Waveform"
-              class="w-9 h-9 flex items-center justify-center hover:bg-slate-100 text-slate-900 transition-colors cursor-pointer"
+              class="w-9 h-9 flex items-center justify-center hover:bg-surface-hover text-foreground transition-colors cursor-pointer"
             >
               <Plus class="w-4 h-4" />
             </button>

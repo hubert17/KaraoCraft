@@ -45,7 +45,7 @@ function formatClock(sec: number): string {
       class="flex-1 min-w-0 h-2 rounded-lg accent-brand-purple cursor-pointer"
     />
 
-    <span class="font-mono text-xs sm:text-base font-semibold text-slate-700 min-w-[78px] sm:min-w-[100px] text-right tabular-nums shrink-0">
+    <span class="font-mono text-xs sm:text-base font-semibold text-ink-secondary min-w-[78px] sm:min-w-[100px] text-right tabular-nums shrink-0">
       {{ formatClock(project.currentTime) }} / {{ formatClock(project.duration) }}
     </span>
   </div>

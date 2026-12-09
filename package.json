@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "test": "node --test tests/karaokeEngine.test.ts tests/webBackend.test.ts tests/tunnelToken.test.ts",
+    "test": "node --test tests/karaokeEngine.test.ts tests/webBackend.test.ts tests/tunnelToken.test.ts tests/theme.test.ts",
     "preview": "vite preview",
     "tauri": "tauri"
   },

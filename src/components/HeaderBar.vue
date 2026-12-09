@@ -2,6 +2,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { useProjectStore, showAboutModalRef } from '../stores/projectStore';
 import { useWebServerStore, showWebServerModalRef } from '../stores/webServerStore';
+import { useTheme } from '@/composables/useTheme';
 import {
   formatShortcut,
   startWindowDrag,
@@ -34,10 +35,14 @@ import {
   Loader2,
   MoreHorizontal,
   X,
+  Sun,
+  Moon,
+  Monitor,
 } from '@lucide/vue';
 
 const project = useProjectStore();
 const webServer = useWebServerStore();
+const { preference, systemIsDark, isDark, setTheme } = useTheme();
 const loadInputRef = ref<HTMLInputElement | null>(null);
 
 function isInteractiveElement(target: EventTarget | null): boolean {
@@ -124,7 +129,7 @@ onBeforeUnmount(() => {
   <header
     @mousedown="onTitlebarMouseDown"
     @dblclick="onTitlebarDoubleClick"
-    class="w-full bg-white border-b border-slate-200 select-none shrink-0 relative cursor-default"
+    class="w-full bg-background border-b border-border select-none shrink-0 relative cursor-default"
     :class="
       project.isDesktopEnv
         ? project.screen === 'setup'
@@ -144,21 +149,21 @@ onBeforeUnmount(() => {
     <!-- Setup Screen Header: Centered Musical Staff Banner (Slide 1 style) -->
     <div v-if="project.screen === 'setup'" class="max-w-6xl mx-auto relative flex items-center justify-center">
       <div class="w-full musical-staff-bg py-1.5 md:py-2 flex items-center justify-between md:justify-center gap-2">
-        <div class="bg-white/95 md:bg-white/90 px-2.5 sm:px-4 md:px-6 rounded-full flex items-baseline gap-1 min-w-0">
-          <span class="text-2xl sm:text-3xl md:text-5xl font-serif font-bold tracking-tight text-slate-900">𝄞</span>
-          <span class="text-2xl sm:text-3xl md:text-5xl font-script italic font-bold tracking-wide text-slate-900">
+        <div class="bg-background/95 md:bg-background/90 px-2.5 sm:px-4 md:px-6 rounded-full flex items-baseline gap-1 min-w-0">
+          <span class="text-2xl sm:text-3xl md:text-5xl font-serif font-bold tracking-tight text-foreground">𝄞</span>
+          <span class="text-2xl sm:text-3xl md:text-5xl font-script italic font-bold tracking-wide text-foreground">
             KaraoCraft
           </span>
         </div>
 
-        <div class="flex items-center gap-1.5 sm:gap-2 md:gap-2.5 bg-white/95 md:bg-transparent p-1 md:p-0 rounded-xl shrink-0 md:absolute md:right-0 md:top-1/2 md:-translate-y-1/2 titlebar-no-drag">
+        <div class="flex items-center gap-1.5 sm:gap-2 md:gap-2.5 bg-background/95 md:bg-transparent p-1 md:p-0 rounded-xl shrink-0 md:absolute md:right-0 md:top-1/2 md:-translate-y-1/2 titlebar-no-drag">
           <Tooltip>
             <TooltipTrigger as-child>
               <button
                 type="button"
                 @click="project.newProject()"
                 aria-label="New Project"
-                class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+                class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
               >
                 <FilePlus2 class="w-4 h-4" />
               </button>
@@ -173,9 +178,9 @@ onBeforeUnmount(() => {
                 :disabled="project.isOpeningProject"
                 @click="handleOpenClick"
                 aria-label="Open Project"
-                class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-xl p-2 shadow-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
-                <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
+                <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-ink" />
                 <FolderOpen v-else class="w-4 h-4" />
               </button>
             </TooltipTrigger>
@@ -191,14 +196,14 @@ onBeforeUnmount(() => {
                 class="relative inline-flex items-center justify-center border rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
                 :class="
                   webServer.running
-                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                    ? 'bg-tint-emerald hover:bg-tint-emerald-hover text-tint-emerald-fg border-tint-emerald-border'
+                    : 'bg-card hover:bg-surface-hover text-ink-secondary border-input'
                 "
               >
                 <Globe class="w-4 h-4" />
                 <span
                   v-if="webServer.running || webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'"
-                  class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-white animate-pulse"
+                  class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-background animate-pulse"
                   :class="
                     webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'
                       ? 'bg-amber-500'
@@ -222,13 +227,61 @@ onBeforeUnmount(() => {
             </TooltipContent>
           </Tooltip>
 
+          <!-- Appearance Theme Switcher -->
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <DropdownMenuTrigger as-child>
+                  <button
+                    type="button"
+                    aria-label="Appearance"
+                    class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+                  >
+                    <Moon v-if="isDark" class="w-4 h-4" />
+                    <Sun v-else class="w-4 h-4" />
+                  </button>
+                </DropdownMenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent>Appearance (System / Light / Dark)</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" class="w-52 rounded-xl p-1.5 bg-popover border-border shadow-lg">
+              <DropdownMenuItem
+                @select="setTheme('system')"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
+              >
+                <Monitor class="w-4 h-4 text-muted-foreground" />
+                <span>System</span>
+                <span class="ml-auto flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                  <span>({{ systemIsDark ? 'Dark' : 'Light' }})</span>
+                  <Check v-if="preference === 'system'" class="w-3.5 h-3.5 text-brand-ink" />
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                @select="setTheme('light')"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
+              >
+                <Sun class="w-4 h-4 text-muted-foreground" />
+                <span>Light</span>
+                <Check v-if="preference === 'light'" class="ml-auto w-3.5 h-3.5 text-brand-ink" />
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                @select="setTheme('dark')"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
+              >
+                <Moon class="w-4 h-4 text-muted-foreground" />
+                <span>Dark</span>
+                <Check v-if="preference === 'dark'" class="ml-auto w-3.5 h-3.5 text-brand-ink" />
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           <Tooltip>
             <TooltipTrigger as-child>
               <button
                 type="button"
                 @click="showAboutModalRef = true"
                 aria-label="About KaraoCraft"
-                class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
+                class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-xl p-2 shadow-sm transition-colors cursor-pointer"
               >
                 <Info class="w-4 h-4" />
               </button>
@@ -251,12 +304,12 @@ onBeforeUnmount(() => {
             <button
               type="button"
               @click="handleBackToSetup"
-              class="bg-white/95 hover:bg-slate-50 px-2 py-1 lg:px-3 lg:py-1 rounded-xl border border-transparent hover:border-slate-200 flex items-center gap-1 sm:gap-1.5 lg:gap-2 transition-all group titlebar-no-drag cursor-pointer shrink-0"
+              class="bg-background/95 hover:bg-surface-hover px-2 py-1 lg:px-3 lg:py-1 rounded-xl border border-transparent hover:border-border flex items-center gap-1 sm:gap-1.5 lg:gap-2 transition-all group titlebar-no-drag cursor-pointer shrink-0"
               aria-label="Back to Song Setup"
             >
-              <ArrowLeft class="w-4 h-4 text-slate-400 group-hover:text-slate-800 transition-colors" />
-              <span class="text-lg sm:text-xl lg:text-2xl font-serif font-bold text-slate-900">𝄞</span>
-              <span class="text-xl sm:text-2xl lg:text-3xl font-script italic font-bold text-slate-900 leading-none">
+              <ArrowLeft class="w-4 h-4 text-ink-subtle group-hover:text-foreground transition-colors" />
+              <span class="text-lg sm:text-xl lg:text-2xl font-serif font-bold text-foreground">𝄞</span>
+              <span class="text-xl sm:text-2xl lg:text-3xl font-script italic font-bold text-foreground leading-none">
                 KaraoCraft
               </span>
             </button>
@@ -266,22 +319,22 @@ onBeforeUnmount(() => {
 
         <div
           v-if="project.title || project.artist"
-          class="hidden sm:block bg-white/95 border border-slate-200 rounded-full px-3 lg:px-4 py-1 text-sm lg:text-base text-slate-700 shadow-sm truncate max-w-[180px] md:max-w-xs lg:max-w-md"
+          class="hidden sm:block bg-background/95 border border-border rounded-full px-3 lg:px-4 py-1 text-sm lg:text-base text-ink-secondary shadow-sm truncate max-w-[180px] md:max-w-xs lg:max-w-md"
         >
-          <span class="font-semibold text-slate-900">{{ project.title || 'Untitled Song' }}</span>
-          <span v-if="project.artist" class="text-slate-500"> — {{ project.artist }}</span>
+          <span class="font-semibold text-foreground">{{ project.title || 'Untitled Song' }}</span>
+          <span v-if="project.artist" class="text-muted-foreground"> — {{ project.artist }}</span>
         </div>
       </div>
 
       <!-- Desktop Right Cluster (100% preserved at lg+) -->
-      <div class="hidden lg:flex items-center gap-2.5 bg-white/95 px-2 py-0.5 rounded-xl titlebar-no-drag">
+      <div class="hidden lg:flex items-center gap-2.5 bg-background/95 px-2 py-0.5 rounded-xl titlebar-no-drag">
         <Tooltip>
           <TooltipTrigger as-child>
             <button
               type="button"
               @click="project.newProject()"
               aria-label="New Project"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-lg p-1.5 transition-colors cursor-pointer"
             >
               <FilePlus2 class="w-4 h-4" />
             </button>
@@ -296,9 +349,9 @@ onBeforeUnmount(() => {
               :disabled="project.isOpeningProject"
               @click="handleOpenClick"
               aria-label="Open Project"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+              class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
             >
-              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
+              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-ink" />
               <FolderOpen v-else class="w-4 h-4" />
             </button>
           </TooltipTrigger>
@@ -314,14 +367,14 @@ onBeforeUnmount(() => {
               class="relative inline-flex items-center justify-center border rounded-lg p-1.5 transition-colors cursor-pointer"
               :class="
                 webServer.running
-                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                  ? 'bg-tint-emerald hover:bg-tint-emerald-hover text-tint-emerald-fg border-tint-emerald-border'
+                  : 'bg-card hover:bg-surface-hover text-ink-secondary border-input'
               "
             >
               <Globe class="w-4 h-4" />
               <span
                 v-if="webServer.running || webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'"
-                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-white animate-pulse"
+                class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-background animate-pulse"
                 :class="
                   webServer.tunnel.status === 'downloading' || webServer.tunnel.status === 'starting'
                     ? 'bg-amber-500'
@@ -344,6 +397,54 @@ onBeforeUnmount(() => {
             }}
           </TooltipContent>
         </Tooltip>
+
+        <!-- Appearance Theme Switcher -->
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <DropdownMenuTrigger as-child>
+                <button
+                  type="button"
+                  aria-label="Appearance"
+                  class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-lg p-1.5 transition-colors cursor-pointer"
+                >
+                  <Moon v-if="isDark" class="w-4 h-4" />
+                  <Sun v-else class="w-4 h-4" />
+                </button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Appearance (System / Light / Dark)</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="end" class="w-52 rounded-xl p-1.5 bg-popover border-border shadow-lg">
+            <DropdownMenuItem
+              @select="setTheme('system')"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
+            >
+              <Monitor class="w-4 h-4 text-muted-foreground" />
+              <span>System</span>
+              <span class="ml-auto flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                <span>({{ systemIsDark ? 'Dark' : 'Light' }})</span>
+                <Check v-if="preference === 'system'" class="w-3.5 h-3.5 text-brand-ink" />
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              @select="setTheme('light')"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
+            >
+              <Sun class="w-4 h-4 text-muted-foreground" />
+              <span>Light</span>
+              <Check v-if="preference === 'light'" class="ml-auto w-3.5 h-3.5 text-brand-ink" />
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              @select="setTheme('dark')"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
+            >
+              <Moon class="w-4 h-4 text-muted-foreground" />
+              <span>Dark</span>
+              <Check v-if="preference === 'dark'" class="ml-auto w-3.5 h-3.5 text-brand-ink" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         <!-- Split Save / Save As Button -->
         <div class="relative inline-flex items-stretch shadow-sm rounded-lg">
@@ -380,26 +481,26 @@ onBeforeUnmount(() => {
                 <ChevronDown class="w-4 h-4" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" class="w-64 rounded-xl p-1.5 bg-white border-slate-200 shadow-lg">
+            <DropdownMenuContent align="end" class="w-64 rounded-xl p-1.5 bg-popover border-border shadow-lg">
               <DropdownMenuItem
                 @select="handleSaveAs"
-                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
               >
-                <FolderOpen class="w-4 h-4 text-slate-500" />
+                <FolderOpen class="w-4 h-4 text-muted-foreground" />
                 <span>Save As…</span>
-                <DropdownMenuShortcut class="font-mono text-xs text-slate-400">
+                <DropdownMenuShortcut class="font-mono text-xs text-ink-subtle">
                   {{ formatShortcut('s', { shift: true }) }}
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem
                 v-if="project.isDesktopEnv"
                 @select="handleSaveFolder"
-                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+                class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
               >
-                <FolderArchive class="w-4 h-4 text-slate-500 shrink-0" />
+                <FolderArchive class="w-4 h-4 text-muted-foreground shrink-0" />
                 <div class="flex flex-col leading-tight">
                   <span>Save As Project Folder…</span>
-                  <span class="text-[11px] font-normal text-slate-400">
+                  <span class="text-[11px] font-normal text-ink-subtle">
                     Copy assets into folder
                   </span>
                 </div>
@@ -407,7 +508,7 @@ onBeforeUnmount(() => {
               <template v-if="project.projectFilePath">
                 <DropdownMenuSeparator />
                 <div
-                  class="px-2.5 py-1.5 text-[11px] text-slate-400 truncate"
+                  class="px-2.5 py-1.5 text-[11px] text-ink-subtle truncate"
                   :title="project.projectFilePath"
                 >
                   Path: {{ project.projectFilePath }}
@@ -419,7 +520,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Mobile / Tablet Right Cluster (< lg) -->
-      <div class="flex lg:hidden items-center gap-1.5 bg-white/95 px-1.5 py-0.5 rounded-xl titlebar-no-drag shrink-0">
+      <div class="flex lg:hidden items-center gap-1.5 bg-background/95 px-1.5 py-0.5 rounded-xl titlebar-no-drag shrink-0">
         <button
           type="button"
           @click="handlePrimarySave"
@@ -435,42 +536,42 @@ onBeforeUnmount(() => {
             <button
               type="button"
               aria-label="More actions"
-              class="inline-flex items-center justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg p-1.5 transition-colors cursor-pointer"
+              class="inline-flex items-center justify-center bg-card hover:bg-surface-hover text-ink-secondary border border-input rounded-lg p-1.5 transition-colors cursor-pointer"
             >
               <MoreHorizontal class="w-4 h-4" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" class="w-64 rounded-xl p-1.5 bg-white border-slate-200 shadow-lg">
+          <DropdownMenuContent align="end" class="w-64 rounded-xl p-1.5 bg-popover border-border shadow-lg">
             <div v-if="project.title || project.artist" class="px-2.5 py-1.5">
-              <div class="text-sm font-bold text-slate-900 truncate">
+              <div class="text-sm font-bold text-foreground truncate">
                 {{ project.title || 'Untitled Song' }}
               </div>
-              <div v-if="project.artist" class="text-xs text-slate-500 truncate">
+              <div v-if="project.artist" class="text-xs text-muted-foreground truncate">
                 {{ project.artist }}
               </div>
             </div>
 
-            <div class="px-2.5 py-2 my-0.5 bg-slate-50 border border-slate-200/70 rounded-lg text-xs text-slate-500 space-y-1">
+            <div class="px-2.5 py-2 my-0.5 bg-surface-subtle border border-border rounded-lg text-xs text-muted-foreground space-y-1">
               <div class="grid grid-cols-3 gap-1 text-center">
                 <div>
-                  <div class="font-bold text-slate-800 tabular-nums">{{ project.lines.length }}</div>
+                  <div class="font-bold text-foreground tabular-nums">{{ project.lines.length }}</div>
                   <div class="text-[11px]">Lines</div>
                 </div>
                 <div>
-                  <div class="font-bold text-slate-800 tabular-nums">{{ project.totalWordsCount }}</div>
+                  <div class="font-bold text-foreground tabular-nums">{{ project.totalWordsCount }}</div>
                   <div class="text-[11px]">Words</div>
                 </div>
                 <div>
-                  <div class="font-bold text-slate-800 tabular-nums">{{ project.totalFramesCount }}</div>
+                  <div class="font-bold text-foreground tabular-nums">{{ project.totalFramesCount }}</div>
                   <div class="text-[11px]">Frames</div>
                 </div>
               </div>
               <div
                 v-if="project.tracks.length > 1"
-                class="pt-1 border-t border-slate-200/70 flex items-center justify-between text-[11px]"
+                class="pt-1 border-t border-border flex items-center justify-between text-[11px]"
               >
                 <span>Lyrics Tabs</span>
-                <span class="font-bold text-brand-purple">{{ project.tracks.length }} / 3</span>
+                <span class="font-bold text-brand-ink">{{ project.tracks.length }} / 3</span>
               </div>
             </div>
 
@@ -478,37 +579,87 @@ onBeforeUnmount(() => {
 
             <DropdownMenuItem
               @select="handleSaveAs"
-              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
             >
-              <Save class="w-4 h-4 text-slate-500" />
+              <Save class="w-4 h-4 text-muted-foreground" />
               <span>Save As…</span>
             </DropdownMenuItem>
 
             <DropdownMenuItem
               :disabled="project.isOpeningProject"
               @select="handleOpenClick"
-              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
             >
-              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-purple" />
-              <FolderOpen v-else class="w-4 h-4 text-slate-500" />
+              <Loader2 v-if="project.isOpeningProject" class="w-4 h-4 animate-spin text-brand-ink" />
+              <FolderOpen v-else class="w-4 h-4 text-muted-foreground" />
               <span>Open Project (.json / .zip)</span>
             </DropdownMenuItem>
 
             <DropdownMenuItem
               @select="project.newProject()"
-              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
             >
-              <FilePlus2 class="w-4 h-4 text-slate-500" />
+              <FilePlus2 class="w-4 h-4 text-muted-foreground" />
               <span>New Project</span>
             </DropdownMenuItem>
 
             <DropdownMenuSeparator />
 
+            <!-- Mobile Appearance Selector -->
+            <div class="px-2 py-1.5">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+                Appearance
+              </div>
+              <div class="grid grid-cols-3 gap-1 rounded-lg bg-surface-well p-0.5">
+                <button
+                  type="button"
+                  @click="setTheme('system')"
+                  class="inline-flex items-center justify-center gap-1 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                  :class="
+                    preference === 'system'
+                      ? 'bg-card text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  "
+                >
+                  <Monitor class="w-3 h-3" />
+                  <span>Auto</span>
+                </button>
+                <button
+                  type="button"
+                  @click="setTheme('light')"
+                  class="inline-flex items-center justify-center gap-1 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                  :class="
+                    preference === 'light'
+                      ? 'bg-card text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  "
+                >
+                  <Sun class="w-3 h-3" />
+                  <span>Light</span>
+                </button>
+                <button
+                  type="button"
+                  @click="setTheme('dark')"
+                  class="inline-flex items-center justify-center gap-1 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                  :class="
+                    preference === 'dark'
+                      ? 'bg-card text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  "
+                >
+                  <Moon class="w-3 h-3" />
+                  <span>Dark</span>
+                </button>
+              </div>
+            </div>
+
+            <DropdownMenuSeparator />
+
             <DropdownMenuItem
               @select="showAboutModalRef = true"
-              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-slate-700 focus:bg-purple-50 focus:text-brand-purple"
+              class="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-semibold text-ink-secondary focus:bg-tint-purple focus:text-brand-ink"
             >
-              <Info class="w-4 h-4 text-slate-500" />
+              <Info class="w-4 h-4 text-muted-foreground" />
               <span>About KaraoCraft</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -519,17 +670,17 @@ onBeforeUnmount(() => {
     <!-- Project Open / Upload Progress Banner -->
     <div
       v-if="project.isOpeningProject"
-      class="mt-2.5 max-w-4xl mx-auto relative overflow-hidden bg-purple-50 border border-purple-200 rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-purple-950 titlebar-no-drag"
+      class="mt-2.5 max-w-4xl mx-auto relative overflow-hidden bg-tint-purple border border-tint-purple-border rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-tint-purple-fg titlebar-no-drag"
     >
       <div
         class="absolute inset-y-0 left-0 bg-brand-purple/15 transition-[width] duration-200 ease-out"
         :style="{ width: `${Math.max(4, Math.min(100, project.projectOpenProgress))}%` }"
       ></div>
       <div class="relative z-10 flex items-center gap-2 font-semibold min-w-0">
-        <Loader2 class="w-4 h-4 text-brand-purple animate-spin shrink-0" />
+        <Loader2 class="w-4 h-4 text-brand-ink animate-spin shrink-0" />
         <span class="truncate">{{ project.projectOpenMessage || 'Opening project…' }}</span>
       </div>
-      <span class="relative z-10 font-mono text-xs font-bold text-brand-purple tabular-nums shrink-0">
+      <span class="relative z-10 font-mono text-xs font-bold text-brand-ink tabular-nums shrink-0">
         {{ Math.round(project.projectOpenProgress) }}%
       </span>
     </div>
@@ -537,10 +688,10 @@ onBeforeUnmount(() => {
     <!-- Invalid Project File Error Banner -->
     <div
       v-if="project.projectFileError"
-      class="mt-2.5 max-w-4xl mx-auto bg-red-50 border border-red-200 rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-red-800 titlebar-no-drag"
+      class="mt-2.5 max-w-4xl mx-auto bg-tint-red border border-tint-red-border rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-tint-red-fg titlebar-no-drag"
     >
       <div class="flex items-center gap-2 font-medium select-text min-w-0">
-        <AlertCircle class="w-4 h-4 text-red-600 shrink-0" />
+        <AlertCircle class="w-4 h-4 text-tint-red-icon shrink-0" />
         <span class="break-words">{{ project.projectFileError }}</span>
       </div>
       <Tooltip>
@@ -549,7 +700,7 @@ onBeforeUnmount(() => {
             type="button"
             @click="project.projectFileError = null"
             aria-label="Dismiss"
-            class="text-red-500 hover:text-red-800 p-1 rounded-lg transition-colors cursor-pointer"
+            class="text-tint-red-icon hover:text-tint-red-fg p-1 rounded-lg transition-colors cursor-pointer"
           >
             <X class="w-4 h-4" />
           </button>
