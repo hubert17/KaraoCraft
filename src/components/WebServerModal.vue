@@ -11,17 +11,11 @@ import { openExternalUrl } from '@/services/platform';
 import { extractCloudflareTunnelToken } from '@/utils/tunnelToken';
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import {
@@ -35,7 +29,6 @@ import {
   Eye,
   EyeOff,
   Trash2,
-  Minimize2,
   Activity,
   Server,
   HardDrive,
@@ -48,7 +41,6 @@ import {
   Play,
   Square,
   FolderOpen,
-  X,
 } from '@lucide/vue';
 
 const webServer = useWebServerStore();
@@ -373,36 +365,10 @@ function categoryBadgeClass(cat: string): string {
 <template>
   <Dialog :open="showModal" @update:open="showModal = $event">
     <DialogContent
-      :show-close-button="false"
       class="sm:max-w-3xl flex flex-col max-h-[88vh] overflow-hidden p-0 rounded-2xl bg-card border-border text-foreground shadow-2xl gap-0"
     >
-      <!-- Top-Right Minimize to Tray & Close Buttons -->
-      <div class="absolute top-5 right-5 z-20 flex items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              @click="webServer.minimizeToTrayNow()"
-              aria-label="Hide to Menu Bar (Minimize to Tray)"
-              class="cursor-pointer rounded-xl p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-surface-hover hover:text-foreground hover:opacity-100 focus:ring-2 focus:ring-ring focus:outline-hidden"
-            >
-              <Minimize2 class="w-5 h-5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>Hide to Menu Bar (Minimize to Tray)</TooltipContent>
-        </Tooltip>
-
-        <DialogClose
-          data-slot="dialog-close"
-          class="cursor-pointer rounded-xl p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-surface-hover hover:text-foreground hover:opacity-100 focus:ring-2 focus:ring-ring focus:outline-hidden"
-        >
-          <X class="w-5 h-5" />
-          <span class="sr-only">Close</span>
-        </DialogClose>
-      </div>
-
       <!-- Sticky Header -->
-      <DialogHeader class="shrink-0 px-6 pt-5 pb-4 pr-24 border-b border-border bg-card text-left gap-0">
+      <DialogHeader class="shrink-0 px-6 pt-5 pb-4 pr-14 border-b border-border bg-card text-left gap-0">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div
@@ -440,25 +406,6 @@ function categoryBadgeClass(cat: string): string {
               </DialogDescription>
             </div>
           </div>
-
-          <div class="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              :disabled="webServer.isToggling"
-              @click="webServer.toggleServer()"
-              class="h-9 rounded-xl text-xs font-bold px-4 shadow-xs cursor-pointer"
-              :class="
-                webServer.running
-                  ? 'bg-red-600 hover:bg-red-700 text-white'
-                  : 'bg-brand-purple hover:bg-brand-purpleHover text-white'
-              "
-            >
-              <Loader2 v-if="webServer.isToggling" class="w-3.5 h-3.5 animate-spin" />
-              <Power v-else class="w-3.5 h-3.5" />
-              <span>{{ webServer.running ? 'Stop Server' : 'Start Server' }}</span>
-            </Button>
-          </div>
         </div>
 
         <!-- Live Telemetry Pills -->
@@ -483,7 +430,7 @@ function categoryBadgeClass(cat: string): string {
         v-model="activeTab"
         class="flex-1 min-h-0 flex flex-col overflow-hidden"
       >
-        <div class="shrink-0 px-6 pt-3 pb-2 border-b border-border bg-surface-subtle">
+        <div class="shrink-0 px-6 py-2.5 border-b border-border bg-surface-subtle flex flex-wrap items-center justify-between gap-3">
           <TabsList class="grid w-full max-w-sm grid-cols-2 rounded-xl bg-surface-well p-1">
             <TabsTrigger
               value="server"
@@ -506,6 +453,23 @@ function categoryBadgeClass(cat: string): string {
               </span>
             </TabsTrigger>
           </TabsList>
+
+          <Button
+            type="button"
+            size="sm"
+            :disabled="webServer.isToggling"
+            @click="webServer.toggleServer()"
+            class="h-9 rounded-xl text-xs font-bold px-4 shadow-xs cursor-pointer shrink-0"
+            :class="
+              webServer.running
+                ? 'bg-red-600 hover:bg-red-700 text-white'
+                : 'bg-brand-purple hover:bg-brand-purpleHover text-white'
+            "
+          >
+            <Loader2 v-if="webServer.isToggling" class="w-3.5 h-3.5 animate-spin" />
+            <Power v-else class="w-3.5 h-3.5" />
+            <span>{{ webServer.running ? 'Stop Server' : 'Start Server' }}</span>
+          </Button>
         </div>
 
         <!-- Tab 1: Server & Access -->
@@ -587,14 +551,9 @@ function categoryBadgeClass(cat: string): string {
           <!-- Managed Cloudflare Tunnel (3 Modes) -->
           <div class="bg-surface-subtle border border-border rounded-2xl p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Cloudflare Tunnel (HTTPS)
-                </h4>
-                <p class="text-[11px] text-muted-foreground mt-0.5">
-                  Run the managed <code class="text-brand-ink font-semibold">cloudflared</code> sidecar inside KaraoCraft or use an external tunnel.
-                </p>
-              </div>
+              <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Cloudflare Tunnel (HTTPS)
+              </h4>
               <span
                 v-if="draftMode !== 'external'"
                 class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
@@ -767,7 +726,7 @@ function categoryBadgeClass(cat: string): string {
                     </button>
                   </div>
                   <p class="mt-1 text-[11px] text-muted-foreground">
-                    Paste any Cloudflare Zero Trust command (macOS, Windows, Debian/Red Hat, Docker <code class="text-ink-secondary">--token</code>) or raw token — stored in <code class="text-ink-secondary">.secrets.json</code> (0600) and passed via <code class="text-ink-secondary">TUNNEL_TOKEN</code> env var.
+                    Paste any Cloudflare Zero Trust command (macOS, Windows, Debian/Red Hat, Docker <code class="text-ink-secondary">--token</code>) or raw token.
                   </p>
                 </div>
 

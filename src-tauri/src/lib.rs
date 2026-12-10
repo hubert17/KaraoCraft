@@ -55,7 +55,6 @@ pub struct AppState {
     pub(crate) tunnel: Arc<tunnel::TunnelManager>,
     pub(crate) tunnel_config: Mutex<tunnel_config::PersistedTunnelConfig>,
     pub(crate) secrets: Mutex<tunnel_config::PersistedSecrets>,
-    pub(crate) minimize_to_tray: AtomicBool,
     pub(crate) is_quitting: AtomicBool,
 }
 
@@ -84,7 +83,6 @@ impl Default for AppState {
             tunnel,
             tunnel_config: Mutex::new(tunnel_cfg),
             secrets: Mutex::new(secrets),
-            minimize_to_tray: AtomicBool::new(true),
             is_quitting: AtomicBool::new(false),
         }
     }
@@ -135,7 +133,6 @@ impl AppState {
         let tunnel_snap = self.tunnel.snapshot();
         let effective_url = self.effective_tunnel_url();
         self.web_host.status_snapshot_with_tunnel(
-            self.minimize_to_tray.load(Ordering::SeqCst),
             tunnel_snap,
             &tunnel_cfg,
             has_tunnel_token,
@@ -4255,7 +4252,7 @@ pub fn run() {
                     !quitting && (state.web_host.is_running() || state.tunnel.is_active());
                 if should_hide {
                     api.prevent_close();
-                    let _ = window.hide();
+                    tray::hide_main_window(window.app_handle());
                 }
             }
         })
@@ -4291,9 +4288,7 @@ pub fn run() {
             web_server::start_tunnel,
             web_server::stop_tunnel,
             web_server::install_or_update_cloudflared,
-            web_server::check_cloudflared_update,
-            tray::minimize_to_tray,
-            tray::set_minimize_to_tray
+            web_server::check_cloudflared_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

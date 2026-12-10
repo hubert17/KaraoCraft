@@ -17,11 +17,22 @@ const MENU_COPY_URL_ID: &str = "tray_copy_url";
 const MENU_QUIT_ID: &str = "tray_quit";
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
+}
+
+pub(crate) fn hide_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 fn tunnel_suffix(status: TunnelStatus) -> &'static str {
@@ -189,21 +200,4 @@ pub(crate) fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Err
         .build(app)?;
 
     Ok(())
-}
-
-#[tauri::command]
-pub async fn minimize_to_tray(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        win.hide()
-            .map_err(|e| format!("Failed to hide window to menu bar: {}", e))?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn set_minimize_to_tray(app: AppHandle, enabled: bool) -> Result<bool, String> {
-    let state = app.state::<AppState>();
-    state.minimize_to_tray.store(enabled, Ordering::SeqCst);
-    web_server::emit_status_event(&app);
-    Ok(enabled)
 }

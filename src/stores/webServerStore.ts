@@ -61,7 +61,6 @@ export interface WebServerStatus {
   passcode: string;
   fastAudioProxy: boolean;
   keepAwake: boolean;
-  minimizeToTray: boolean;
   activeSessions: number;
   activeJobs: number;
   cacheBytes: number;
@@ -102,7 +101,6 @@ interface SavedPrefs {
   requirePasscode?: boolean;
   fastAudioProxy?: boolean;
   keepAwake?: boolean;
-  minimizeToTray?: boolean;
   externalUrl?: string;
 }
 
@@ -150,7 +148,6 @@ export const useWebServerStore = defineStore('webServer', () => {
   const passcode = ref<string>('');
   const fastAudioProxy = ref<boolean>(saved.fastAudioProxy ?? true);
   const keepAwake = ref<boolean>(saved.keepAwake ?? true);
-  const minimizeToTray = ref<boolean>(saved.minimizeToTray ?? true);
   const activeSessions = ref<number>(0);
   const activeJobs = ref<number>(0);
   const cacheBytes = ref<number>(0);
@@ -169,7 +166,6 @@ export const useWebServerStore = defineStore('webServer', () => {
       requirePasscode: requirePasscode.value,
       fastAudioProxy: fastAudioProxy.value,
       keepAwake: keepAwake.value,
-      minimizeToTray: minimizeToTray.value,
       externalUrl: externalUrl.value,
     });
   }
@@ -204,7 +200,6 @@ export const useWebServerStore = defineStore('webServer', () => {
     passcode.value = status.passcode;
     fastAudioProxy.value = status.fastAudioProxy;
     keepAwake.value = status.keepAwake;
-    minimizeToTray.value = status.minimizeToTray;
     activeSessions.value = status.activeSessions;
     activeJobs.value = status.activeJobs;
     cacheBytes.value = status.cacheBytes;
@@ -236,9 +231,6 @@ export const useWebServerStore = defineStore('webServer', () => {
       logs.value = next.length > 200 ? next.slice(next.length - 200) : next;
     });
 
-    await invokeBackend<boolean>('set_minimize_to_tray', {
-      enabled: minimizeToTray.value,
-    }).catch(() => undefined);
     await refreshStatus();
   }
 
@@ -415,23 +407,6 @@ export const useWebServerStore = defineStore('webServer', () => {
     }
   }
 
-  async function updateMinimizeToTray(enabled: boolean) {
-    minimizeToTray.value = enabled;
-    persistCurrentPrefs();
-    if (!isDesktopHost()) return;
-    try {
-      await invokeBackend<boolean>('set_minimize_to_tray', { enabled });
-    } catch {
-      // Ignore
-    }
-  }
-
-  async function minimizeToTrayNow() {
-    if (!isDesktopHost()) return;
-    showWebServerModalRef.value = false;
-    await invokeBackend('minimize_to_tray').catch(() => undefined);
-  }
-
   async function revealLogFileInFinder() {
     if (!isDesktopHost() || !logFilePath.value) return;
     await invokeBackend('reveal_in_finder', { path: logFilePath.value }).catch(() => undefined);
@@ -466,7 +441,6 @@ export const useWebServerStore = defineStore('webServer', () => {
     passcode,
     fastAudioProxy,
     keepAwake,
-    minimizeToTray,
     activeSessions,
     activeJobs,
     cacheBytes,
@@ -487,8 +461,6 @@ export const useWebServerStore = defineStore('webServer', () => {
     regeneratePasscode,
     clearLogs,
     clearCacheNow,
-    updateMinimizeToTray,
-    minimizeToTrayNow,
     revealLogFileInFinder,
     dispose,
   };

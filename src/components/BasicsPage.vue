@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onUnmounted } from 'vue';
+import { useMobileAutoGrow } from '@/composables/useMobileAutoGrow';
 import { useProjectStore } from '../stores/projectStore';
 import {
   Tooltip,
@@ -27,6 +28,7 @@ import {
 const project = useProjectStore();
 
 const fileInputRefs = ref<(HTMLInputElement | null)[]>([]);
+const fullLyricsTextareaRef = ref<HTMLTextAreaElement | null>(null);
 const splitTextareaRefs = ref<(HTMLTextAreaElement | null)[]>([]);
 const splitGutterRefs = ref<(HTMLDivElement | null)[]>([]);
 const editingTabIdx = ref<number | null>(null);
@@ -50,6 +52,10 @@ let isSyncingScroll = false;
 const activeTrack = computed(
   () => project.tracks[project.activeLyricsTabIndex] ?? project.tracks[0]
 );
+
+useMobileAutoGrow(fullLyricsTextareaRef, () => activeTrack.value?.rawLyrics ?? '', {
+  minHeightPx: 180,
+});
 
 const isSplitActive = computed(
   () => project.tracks.length >= 2 && project.lyricsViewMode === 'split'
@@ -502,7 +508,7 @@ function onSplitScroll(sourceIdx: number) {
       </div>
 
       <!-- FULL VIEW (Single active tab) -->
-      <div v-if="!isSplitActive" class="flex-1 min-h-0 flex flex-col gap-3">
+      <div v-if="!isSplitActive" class="lg:flex-1 lg:min-h-0 flex flex-col gap-3">
         <!-- Vocal Stem Row INSIDE the tab, just above the lyrics box -->
         <div class="shrink-0 bg-surface-subtle border border-border rounded-xl px-3 py-2.5 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div class="text-sm sm:text-base text-ink-secondary min-w-0 flex-1">
@@ -617,7 +623,7 @@ function onSplitScroll(sourceIdx: number) {
         </div>
 
         <!-- Lyrics Label + Line Match Badge + Per-Tab Utilities -->
-        <div class="flex-1 min-h-0 flex flex-col">
+        <div class="lg:flex-1 lg:min-h-0 flex flex-col">
           <div class="shrink-0 flex items-center justify-between mb-1.5 gap-2">
             <div class="flex items-center gap-2.5">
               <label for="basics-lyrics" class="text-lg font-bold text-foreground">
@@ -693,6 +699,7 @@ function onSplitScroll(sourceIdx: number) {
 
           <textarea
             id="basics-lyrics"
+            ref="fullLyricsTextareaRef"
             v-model="activeTrack.rawLyrics"
             :placeholder="
               activeTrack.isPrimary
@@ -701,7 +708,7 @@ function onSplitScroll(sourceIdx: number) {
                   ? 'Enter matching lyrics line-by-line (use - on a line to leave a slot blank)...'
                   : 'Enter duet lyrics for this singer...'
             "
-            class="flex-1 min-h-[260px] lg:min-h-[120px] w-full rounded-xl border border-input bg-surface-input p-3 sm:p-4 text-base lg:text-lg font-mono leading-relaxed text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none"
+            class="mobile-lyrics-autogrow lg:flex-1 lg:min-h-[120px] w-full rounded-xl border border-input bg-surface-input p-3 sm:p-4 text-base lg:text-lg font-mono leading-relaxed text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none"
           ></textarea>
         </div>
       </div>

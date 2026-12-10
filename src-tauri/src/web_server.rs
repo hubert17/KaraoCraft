@@ -122,7 +122,6 @@ pub struct WebServerStatus {
     pub passcode: String,
     pub fast_audio_proxy: bool,
     pub keep_awake: bool,
-    pub minimize_to_tray: bool,
     pub active_sessions: usize,
     pub active_jobs: usize,
     pub cache_bytes: u64,
@@ -256,7 +255,6 @@ impl WebHostState {
 
     pub(crate) fn status_snapshot_with_tunnel(
         &self,
-        minimize_to_tray: bool,
         tunnel: TunnelRuntimeSnapshot,
         tunnel_cfg: &PersistedTunnelConfig,
         has_tunnel_token: bool,
@@ -307,7 +305,6 @@ impl WebHostState {
             passcode: guard.passcode.clone(),
             fast_audio_proxy: guard.config.fast_audio_proxy,
             keep_awake: guard.config.keep_awake,
-            minimize_to_tray,
             active_sessions,
             active_jobs,
             cache_bytes,

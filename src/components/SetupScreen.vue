@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { listenWindowFileDrop, type PlatformUnlisten } from '@/services/platform';
+import { useMobileAutoGrow } from '@/composables/useMobileAutoGrow';
 import { useProjectStore } from '../stores/projectStore';
 import {
   CheckCircle2,
@@ -16,6 +17,8 @@ import {
 
 const project = useProjectStore();
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const lyricsTextareaRef = ref<HTMLTextAreaElement | null>(null);
+useMobileAutoGrow(lyricsTextareaRef, () => project.rawLyrics);
 const isDragging = ref(false);
 let dragDepth = 0;
 let disposed = false;
@@ -377,7 +380,7 @@ async function handleDrop(e: DragEvent) {
           </p>
         </div>
 
-        <div class="bg-card rounded-3xl shadow-card border border-border p-4 flex-1 flex flex-col">
+        <div class="bg-card rounded-3xl shadow-card border border-border p-4 lg:flex-1 flex flex-col">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <span class="text-xs font-medium text-muted-foreground sm:whitespace-nowrap sm:truncate">
               Blank lines separate karaoke screen frames
@@ -441,11 +444,11 @@ async function handleDrop(e: DragEvent) {
           </div>
 
           <textarea
+            ref="lyricsTextareaRef"
             v-model="project.rawLyrics"
             :disabled="project.isBusySubmitting"
-            rows="10"
             placeholder="Paste full song lyrics here (one phrase per line, blank line between verses)..."
-            class="w-full flex-1 rounded-xl border border-input bg-surface-input p-3.5 text-sm leading-relaxed text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none min-h-[200px] sm:min-h-[235px] disabled:opacity-60"
+            class="mobile-lyrics-autogrow w-full lg:flex-1 rounded-xl border border-input bg-surface-input p-3.5 text-sm leading-relaxed text-foreground placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-brand-purple focus:border-brand-purple resize-none lg:min-h-[235px] disabled:opacity-60"
           ></textarea>
         </div>
 

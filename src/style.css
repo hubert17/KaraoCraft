@@ -485,3 +485,13 @@ input[type="color"].clean-swatch::-webkit-color-swatch {
     inset: -10px;
   }
 }
+
+@media (max-width: 1023px) {
+  .mobile-lyrics-autogrow {
+    field-sizing: content;
+    height: auto;
+    min-block-size: 160px;
+    max-block-size: 62dvh;
+    overflow-y: auto;
+  }
+}
