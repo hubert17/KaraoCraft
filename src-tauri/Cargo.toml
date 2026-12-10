@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.9.2"
+version = "0.9.3"
 description = "KaraoCraft — macOS & Self-Hosted Web Karaoke Video Studio"
 authors = ["you"]
 edition = "2024"
