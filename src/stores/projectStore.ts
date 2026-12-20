@@ -551,7 +551,10 @@ export const useProjectStore = defineStore('project', () => {
       if (
         promptIfMissing &&
         isDesktopEnv.value &&
-        (!caps.ffmpegAvailable || !caps.alignerAvailable || !caps.separatorAvailable)
+        (!caps.ffmpegAvailable ||
+          !caps.libassAvailable ||
+          !caps.alignerAvailable ||
+          !caps.separatorAvailable)
       ) {
         showFirstRunSetupRef.value = true;
       }

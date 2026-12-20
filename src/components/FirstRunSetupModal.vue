@@ -41,9 +41,13 @@ let disposed = false;
 let unlistenProgress: PlatformUnlisten | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 
+const ffmpegReady = computed(
+  () => project.systemCaps.ffmpegAvailable && project.systemCaps.libassAvailable
+);
+
 const allReady = computed(
   () =>
-    project.systemCaps.ffmpegAvailable &&
+    ffmpegReady.value &&
     project.systemCaps.alignerAvailable &&
     project.systemCaps.separatorAvailable
 );
@@ -125,17 +129,23 @@ async function startAutoInstall() {
           <div class="bg-surface-subtle border border-border rounded-xl p-3.5 flex items-center justify-between gap-3">
             <div>
               <div class="font-bold text-foreground">1. FFmpeg Video Engine</div>
-              <div class="text-xs text-muted-foreground">MP4 video rendering &amp; subtitle burn-in</div>
+              <div class="text-xs text-muted-foreground">MP4 video rendering &amp; libass subtitle burn-in</div>
             </div>
             <span
               class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0"
               :class="
-                project.systemCaps.ffmpegAvailable
+                ffmpegReady
                   ? 'bg-tint-emerald text-tint-emerald-fg'
                   : 'bg-tint-amber text-tint-amber-fg'
               "
             >
-              {{ project.systemCaps.ffmpegAvailable ? 'Ready' : 'Will Install' }}
+              {{
+                ffmpegReady
+                  ? 'Ready'
+                  : project.systemCaps.ffmpegAvailable
+                    ? 'Missing libass'
+                    : 'Will Install'
+              }}
             </span>
           </div>
 

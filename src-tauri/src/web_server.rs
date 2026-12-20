@@ -2256,7 +2256,10 @@ async fn api_job_render(
     let label = format!("MP4 Render ({}x{})", req.width, req.height);
 
     match spawn_session_job(ctx, sid, ip, label, "export", move |app, state, tracked_pid, on_progress| {
-        let runtime = get_or_refresh_runtime(app, false);
+        let mut runtime = get_or_refresh_runtime(app, false);
+        if runtime.ffmpeg_path.is_none() || !runtime.caps.libass_available {
+            runtime = get_or_refresh_runtime(app, true);
+        }
         let aid = random_hex(12);
         let out_path = session_dir.join("renders").join(format!("{}_{}", aid, final_name));
 

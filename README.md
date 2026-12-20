@@ -77,7 +77,7 @@ KaraoCraft brings modern, local-first karaoke creation to your Mac—and lets yo
 | **macOS** | Desktop Host OS | Apple Silicon (M1/M2/M3/M4) or Intel macOS 12+ |
 | **Node.js** | Frontend tooling | `v20.x` or `v22.x` (`brew install node`) |
 | **Rust & Cargo** | Tauri native backend | `v1.80+` (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`) |
-| **FFmpeg with libass** | MP4 video baking & subtitle burn-in | `brew install ffmpeg` (verify with `ffmpeg -version`) |
+| **FFmpeg with libass** | MP4 video baking & subtitle burn-in | `brew install ffmpeg-full` (verify with `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -filters \| grep " ass "`) |
 | **Whisper / MMS_FA** | Phonetic forced alignment (`torchaudio`, `uroman`, `pykakasi`) & Whisper fallback | `pipx install --python python3.10 openai-whisper` + `pip install torchaudio uroman pykakasi` |
 
 ### Installing Phonetic Forced Alignment (`MMS_FA`) & Whisper

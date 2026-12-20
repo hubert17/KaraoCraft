@@ -42,15 +42,48 @@ import {
 
 const LF = String.fromCharCode(10);
 
-function resolveFfmpegBinary(): string | null {
+function ffmpegSupportsAss(bin: string): boolean {
   try {
-    const resolved = execFileSync('which', ['ffmpeg'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    if (resolved && fs.existsSync(resolved)) return resolved;
+    const out = execFileSync(bin, ['-filters'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return out.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[1] === 'ass');
+  } catch {
+    return false;
+  }
+}
+
+function resolveFfmpegBinary(): string | null {
+  const candidates: string[] = [];
+  const pushUnique = (p: string | null | undefined) => {
+    if (p && !candidates.includes(p)) {
+      candidates.push(p);
+    }
+  };
+
+  pushUnique(path.join(os.homedir(), 'Library/Application Support/com.karaocraft.app/bin/ffmpeg'));
+  pushUnique('/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg');
+  pushUnique('/usr/local/opt/ffmpeg-full/bin/ffmpeg');
+
+  try {
+    const resolved = execFileSync('which', ['ffmpeg'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    pushUnique(resolved);
   } catch {
     // Ignore PATH lookup failure
   }
-  for (const candidate of ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
-    if (fs.existsSync(candidate)) return candidate;
+
+  pushUnique('/opt/homebrew/bin/ffmpeg');
+  pushUnique('/usr/local/bin/ffmpeg');
+  pushUnique('/usr/bin/ffmpeg');
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && ffmpegSupportsAss(candidate)) {
+      return candidate;
+    }
   }
   return null;
 }

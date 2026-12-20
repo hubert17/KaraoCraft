@@ -699,7 +699,7 @@ pub(crate) fn build_enriched_path() -> String {
     let bin_dir = app_runtime_dir().join("bin");
     let existing_path = env::var("PATH").unwrap_or_default();
     format!(
-        "{}:/opt/homebrew/bin:/usr/local/bin:{}",
+        "{}:/opt/homebrew/opt/ffmpeg-full/bin:/usr/local/opt/ffmpeg-full/bin:/opt/homebrew/bin:/usr/local/bin:{}",
         bin_dir.display(),
         existing_path
     )
@@ -740,12 +740,70 @@ pub(crate) fn search_binary(names: &[&str]) -> Option<(String, PathBuf)> {
     None
 }
 
+fn ffmpeg_filters_support_ass(filters_output: &str) -> bool {
+    filters_output.lines().any(|line| {
+        let mut parts = line.split_whitespace();
+        let _flags = parts.next();
+        matches!(parts.next(), Some("ass"))
+    })
+}
+
 fn check_ffmpeg_libass(ffmpeg_path: &Path) -> bool {
-    if let Ok(out) = Command::new(ffmpeg_path).arg("-filters").output() {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        return stdout.contains(" ass ") || stdout.contains(" subtitles ");
+    match Command::new(ffmpeg_path).arg("-filters").output() {
+        Ok(out) => {
+            out.status.success()
+                && ffmpeg_filters_support_ass(&String::from_utf8_lossy(&out.stdout))
+        }
+        Err(_) => false,
     }
-    false
+}
+
+fn ffmpeg_search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |dir: PathBuf| {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+
+    push_unique(app_runtime_dir().join("bin"));
+    push_unique(PathBuf::from("/opt/homebrew/opt/ffmpeg-full/bin"));
+    push_unique(PathBuf::from("/usr/local/opt/ffmpeg-full/bin"));
+
+    if let Ok(home) = env::var("HOME") {
+        push_unique(PathBuf::from(home).join(".local/bin"));
+    }
+
+    push_unique(PathBuf::from("/opt/homebrew/bin"));
+    push_unique(PathBuf::from("/usr/local/bin"));
+    push_unique(PathBuf::from("/usr/bin"));
+
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            push_unique(dir);
+        }
+    }
+
+    dirs
+}
+
+pub(crate) fn find_ffmpeg_binary() -> Option<(PathBuf, bool)> {
+    let mut first_any: Option<PathBuf> = None;
+
+    for dir in ffmpeg_search_dirs() {
+        let candidate = dir.join("ffmpeg");
+        if !candidate.is_file() {
+            continue;
+        }
+        if first_any.is_none() {
+            first_any = Some(candidate.clone());
+        }
+        if check_ffmpeg_libass(&candidate) {
+            return Some((candidate, true));
+        }
+    }
+
+    first_any.map(|p| (p, false))
 }
 
 pub(crate) fn sanitize_filename(name: &str) -> String {
@@ -1242,12 +1300,10 @@ if __name__ == "__main__":
 "#;
 
 fn detect_runtime_uncached() -> CachedRuntime {
-    let ffmpeg_found = search_binary(&["ffmpeg"]);
-    let ffmpeg_path = ffmpeg_found.as_ref().map(|(_, p)| p.clone());
-    let libass_available = ffmpeg_path
-        .as_ref()
-        .map(|p| check_ffmpeg_libass(p))
-        .unwrap_or(false);
+    let (ffmpeg_path, libass_available) = match find_ffmpeg_binary() {
+        Some((path, has_libass)) => (Some(path), has_libass),
+        None => (None, false),
+    };
 
     let mms_python = find_mms_python();
     let separator_python = find_separator_python();
@@ -2054,7 +2110,7 @@ pub(crate) fn run_generate_melody_guide_core(
     let ffmpeg_path = runtime
         .ffmpeg_path
         .clone()
-        .or_else(|| search_binary(&["ffmpeg"]).map(|(_, p)| p))
+        .or_else(|| find_ffmpeg_binary().map(|(p, _)| p))
         .ok_or_else(|| {
             "FFmpeg was not found on your Mac. Install it via First-Run Setup.".to_string()
         })?;
@@ -2298,7 +2354,7 @@ pub(crate) fn run_align_lyrics_mms_core(
     let Some(ffmpeg_path) = runtime
         .ffmpeg_path
         .clone()
-        .or_else(|| search_binary(&["ffmpeg"]).map(|(_, p)| p))
+        .or_else(|| find_ffmpeg_binary().map(|(p, _)| p))
     else {
         return Ok(MmsAlignmentResponse {
             available: false,
@@ -2497,13 +2553,19 @@ pub(crate) fn run_render_mp4_core<F>(
 where
     F: FnMut(&str, u8, &str),
 {
-    let ffmpeg_path = runtime
-        .ffmpeg_path
-        .clone()
-        .or_else(|| search_binary(&["ffmpeg"]).map(|(_, p)| p))
-        .ok_or_else(|| {
-            "FFmpeg was not found on your Mac. Install it via `brew install ffmpeg`.".to_string()
-        })?;
+    let (ffmpeg_path, has_libass) = match runtime.ffmpeg_path.as_ref() {
+        Some(p) if runtime.caps.libass_available && p.is_file() => (p.clone(), true),
+        _ => find_ffmpeg_binary().ok_or_else(|| {
+            "FFmpeg with libass support was not found on your Mac. Install it via `brew install ffmpeg-full` or run First-Run Studio Setup."
+                .to_string()
+        })?,
+    };
+    if !has_libass {
+        return Err(format!(
+            "Your installed FFmpeg ({}) was built without libass subtitle support (Homebrew's default `ffmpeg` formula no longer includes `libass`).\n\nFix it by installing `ffmpeg-full`:\n  brew install ffmpeg-full\n\nOr re-run First-Run Studio Setup to install a compatible FFmpeg automatically.",
+            ffmpeg_path.display()
+        ));
+    }
 
     if params.width < 160 || params.width > 7680 || params.height < 160 || params.height > 7680 {
         return Err(format!(
@@ -2776,7 +2838,10 @@ async fn render_karaoke_mp4(
     request: RenderMp4Request,
 ) -> Result<RenderMp4Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let runtime = get_or_refresh_runtime(&app, false);
+        let mut runtime = get_or_refresh_runtime(&app, false);
+        if runtime.ffmpeg_path.is_none() || !runtime.caps.libass_available {
+            runtime = get_or_refresh_runtime(&app, true);
+        }
         let stamp = unique_stamp();
         let work_dir = env::temp_dir().join(format!("karaocraft_render_{}", stamp));
         fs::create_dir_all(&work_dir)
@@ -3931,17 +3996,22 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
 
         let enriched_path = build_enriched_path();
 
-        // Step 1: Ensure FFmpeg is available (prefer native Homebrew on Apple Silicon)
+        // Step 1: Ensure FFmpeg with libass is available (prefer Homebrew ffmpeg-full on macOS)
         emit_progress("ffmpeg", 10, "Checking FFmpeg video engine...");
-        if search_binary(&["ffmpeg"]).is_none() {
-            emit_progress("ffmpeg", 18, "Installing FFmpeg for macOS...");
+        let has_libass_ffmpeg = || {
+            find_ffmpeg_binary()
+                .map(|(_, has_libass)| has_libass)
+                .unwrap_or(false)
+        };
+        if !has_libass_ffmpeg() {
+            emit_progress("ffmpeg", 18, "Installing FFmpeg with libass for macOS...");
             if let Some((_, brew_bin)) = search_binary(&["brew"]) {
                 let _ = Command::new(brew_bin)
                     .env("PATH", &enriched_path)
-                    .args(["install", "ffmpeg"])
+                    .args(["install", "ffmpeg-full"])
                     .status();
             }
-            if search_binary(&["ffmpeg"]).is_none() {
+            if !has_libass_ffmpeg() {
                 let zip_path = bin_dir.join("ffmpeg.zip");
                 let target_ffmpeg = bin_dir.join("ffmpeg");
                 let dl = Command::new("curl")
@@ -3966,12 +4036,15 @@ async fn install_runtime_dependencies(app: tauri::AppHandle) -> Result<SystemCap
                     let _ = fs::remove_file(&zip_path);
                     if unzip_ok && target_ffmpeg.is_file() {
                         let _ = Command::new("chmod").arg("+x").arg(&target_ffmpeg).status();
+                        if !check_ffmpeg_libass(&target_ffmpeg) {
+                            let _ = fs::remove_file(&target_ffmpeg);
+                        }
                     }
                 }
             }
-            if search_binary(&["ffmpeg"]).is_none() {
+            if !has_libass_ffmpeg() {
                 return Err(
-                    "Could not install FFmpeg automatically. Please run `brew install ffmpeg` and retry."
+                    "Could not install FFmpeg with libass automatically. Please run `brew install ffmpeg-full` and retry."
                         .to_string(),
                 );
             }
@@ -4410,5 +4483,47 @@ mod tests {
         assert_eq!(parse_ffmpeg_progress_percent("out_time_us=N/A", 100.0), None);
         assert_eq!(parse_ffmpeg_progress_percent("progress=end", 100.0), Some(98));
         assert_eq!(parse_ffmpeg_progress_percent("fps=60.0", 100.0), None);
+    }
+
+    #[test]
+    fn ffmpeg_filters_support_ass_detects_ass_filter_precisely() {
+        let with_ass = "\
+Filters:
+ .. ass               V->V       Render ASS subtitles onto input video using the libass library.
+ .. subtitles         V->V       Render text subtitles onto input video using the libass library.
+";
+        assert!(ffmpeg_filters_support_ass(with_ass));
+
+        let with_timeline_ass = " T. ass               V->V       Render ASS subtitles.\n";
+        assert!(ffmpeg_filters_support_ass(with_timeline_ass));
+
+        let without_ass = "\
+Filters:
+ TS allpass           A->A       Apply a two-pole all-pass filter.
+ TS bandpass          A->A       Apply a two-pole Butterworth band-pass filter.
+ TS bass              A->A       Boost or cut lower frequencies.
+ T. virtualbass       A->A       Audio Virtual Bass.
+ T. drawbox           V->V       Draw a colored box on the input video.
+";
+        assert!(!ffmpeg_filters_support_ass(without_ass));
+        assert!(!ffmpeg_filters_support_ass(""));
+    }
+
+    #[test]
+    fn ffmpeg_search_dirs_prioritizes_runtime_and_keg_only_ffmpeg_full() {
+        let dirs = ffmpeg_search_dirs();
+        let idx = |p: PathBuf| dirs.iter().position(|d| d == &p).expect("dir present");
+
+        let runtime_idx = idx(app_runtime_dir().join("bin"));
+        let arm_full_idx = idx(PathBuf::from("/opt/homebrew/opt/ffmpeg-full/bin"));
+        let intel_full_idx = idx(PathBuf::from("/usr/local/opt/ffmpeg-full/bin"));
+        let arm_std_idx = idx(PathBuf::from("/opt/homebrew/bin"));
+        let intel_std_idx = idx(PathBuf::from("/usr/local/bin"));
+
+        assert!(runtime_idx < arm_full_idx);
+        assert!(arm_full_idx < arm_std_idx);
+        assert!(intel_full_idx < arm_std_idx);
+        assert!(arm_full_idx < intel_std_idx);
+        assert!(intel_full_idx < intel_std_idx);
     }
 }
