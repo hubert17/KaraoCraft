@@ -2,6 +2,8 @@
 
 > A desktop-native **macOS Apple Silicon** studio and **self-hosted web app** for creating karaoke videos and syllable-level lyric timings, built with **Tauri v2**, **Rust (Axum)**, and **Vue 3**.
 
+**[🌐 Project Website](https://hubert17.github.io/KaraoCraft/)** · **[📦 Latest macOS Release](https://github.com/hubert17/KaraoCraft/releases/latest)**
+
 KaraoCraft brings modern, local-first karaoke creation to your Mac—and lets you expose the exact same studio to any web browser over your LAN or a reverse proxy (such as `cloudflared`). Inspired by professional karaoke timing tools and the Croonify workflow, KaraoCraft enables creators to drop full songs or isolated vocal stems, extract clean backing tracks locally, align up to **3 synchronized lyrics tabs** (multilingual, multi-script, or duets) down to the syllable with local AI, polish timings on interactive waveforms, customize visual layouts with a live 4-corner bounding box, and export broadcast-ready 1080p 60fps karaoke videos and `.ass` subtitles.
 
 ---

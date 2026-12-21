@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        document.querySelector('meta[name="color-scheme"]').content =
+          localStorage.getItem('color-scheme') ?? 'light dark';
+      } catch {}
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KaraoCraft — Local-First Karaoke Lyrics &amp; Timing Studio for macOS</title>
+    <meta
+      name="description"
+      content="Create broadcast-ready 1080p 60fps karaoke videos with local AI stem extraction, phonetic forced alignment, up to 3 synchronized lyrics tabs, and a built-in self-hosted web studio."
+    />
+    <link rel="canonical" href="https://hubert17.github.io/KaraoCraft/" />
+    <link rel="icon" type="image/png" href="./assets/karaocraft-icon.png" />
+    <link rel="apple-touch-icon" href="./assets/karaocraft-icon.png" />
+    <meta name="theme-color" content="#6c2bd9" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://hubert17.github.io/KaraoCraft/" />
+    <meta property="og:site_name" content="KaraoCraft" />
+    <meta property="og:title" content="KaraoCraft — Local-First Karaoke Lyrics &amp; Timing Studio" />
+    <meta
+      property="og:description"
+      content="Drop a song, extract stems locally on Apple Silicon, align up to 3 lyrics tabs down to the syllable, and export 1080p 60fps karaoke videos or self-host in any browser."
+    />
+    <meta
+      property="og:image"
+      content="https://hubert17.github.io/KaraoCraft/assets/karaocraft-icon.png"
+    />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:alt" content="KaraoCraft app icon" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="KaraoCraft — Local-First Karaoke Lyrics &amp; Timing Studio" />
+    <meta
+      name="twitter:description"
+      content="macOS Apple Silicon karaoke studio with local AI stem extraction, phonetic alignment, multi-lyrics duets, and a built-in self-hosted web server."
+    />
+    <meta
+      name="twitter:image"
+      content="https://hubert17.github.io/KaraoCraft/assets/karaocraft-icon.png"
+    />
+
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
+  </head>
+
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <!-- Sticky Musical-Staff Header -->
+    <header class="site-header staff-lines">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="KaraoCraft home">
+          <img
+            class="brand-icon"
+            src="./assets/karaocraft-icon.png"
+            alt=""
+            width="34"
+            height="34"
+          />
+          <span class="brand-name">
+            <span class="brand-clef" aria-hidden="true">𝄞</span>
+            KaraoCraft
+          </span>
+          <span class="brand-version" data-release-version>v0.9.4</span>
+        </a>
+
+        <nav class="site-nav" aria-label="Primary navigation">
+          <a href="#features">Features</a>
+          <a href="#studio">Studio Tour</a>
+          <a href="#self-host">Self-Host</a>
+          <a href="#download">Download</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            class="icon-btn theme-toggle"
+            id="theme-toggle"
+            aria-label="Toggle color theme"
+          >
+            <span class="icon-to-dark" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+              </svg>
+              <span class="sr-only">Switch to dark theme</span>
+            </span>
+            <span class="icon-to-light" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+              <span class="sr-only">Switch to light theme</span>
+            </span>
+          </button>
+
+          <a
+            class="icon-btn"
+            href="https://github.com/hubert17/KaraoCraft"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="KaraoCraft on GitHub"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+            </svg>
+          </a>
+
+          <a class="btn btn-primary btn-sm btn-hide-xs" href="#download">
+            Download
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <!-- Hero Section -->
+      <section class="hero" id="top">
+        <div class="container">
+          <div class="hero-top">
+            <div class="hero-icon-wrap">
+              <img
+                class="hero-app-icon"
+                src="./assets/karaocraft-icon.png"
+                alt="KaraoCraft application icon"
+                width="72"
+                height="72"
+                fetchpriority="high"
+              />
+            </div>
+
+            <div class="eyebrow-row">
+              <span class="pill pill-purple">macOS Apple Silicon (M1–M4)</span>
+              <span class="pill pill-sky">Local AI Alignment</span>
+              <span class="pill pill-emerald">Self-Hosted Web Studio</span>
+              <span class="pill">MIT Open Source</span>
+            </div>
+
+            <h1>
+              Karaoke videos crafted
+              <span class="hero-gradient">down to the syllable.</span>
+            </h1>
+
+            <p class="hero-subtitle">
+              Drop any song onto your Mac, extract clean stems locally, align up to
+              <strong>3 synchronized lyrics tabs</strong> for multilingual songs or duets,
+              fine-tune timings on live waveforms, and export broadcast-ready
+              <strong>1080p 60fps MP4</strong> and <strong>.ass</strong> subtitles.
+            </p>
+
+            <div class="hero-cta-row">
+              <a
+                class="btn btn-primary btn-lg"
+                data-dmg-link
+                href="https://github.com/hubert17/KaraoCraft/releases/download/v0.9.4/KaraoCraft_0.9.4_aarch64.dmg"
+              >
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" x2="12" y1="15" y2="3" />
+                </svg>
+                <span>Download for macOS (<span data-release-version>v0.9.4</span>)</span>
+              </a>
+
+              <a
+                class="btn btn-secondary btn-lg"
+                href="https://github.com/hubert17/KaraoCraft"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+                </svg>
+                <span>View on GitHub</span>
+              </a>
+            </div>
+
+            <p class="hero-note">
+              Free &amp; open-source · Requires macOS 12+ (Apple Silicon) ·
+              <a href="#gatekeeper">First-launch Gatekeeper note</a>
+            </p>
+          </div>
+
+          <!-- Interactive Karaoke Stage Preview -->
+          <div class="demo-shell" id="demo-shell" aria-label="Interactive karaoke stage preview">
+            <div class="window-frame">
+              <div class="window-chrome">
+                <div class="window-dots" aria-hidden="true">
+                  <span class="window-dot red"></span>
+                  <span class="window-dot yellow"></span>
+                  <span class="window-dot green"></span>
+                </div>
+
+                <span class="window-title">
+                  <span aria-hidden="true">𝄞</span>
+                  KaraoCraft Live Stage Preview
+                </span>
+
+                <div class="demo-controls-top">
+                  <div class="seg-group" role="group" aria-label="Lyrics mode">
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      data-mode="multilingual"
+                      aria-pressed="true"
+                    >
+                      Romaji + 日本語
+                    </button>
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      data-mode="duet"
+                      aria-pressed="false"
+                    >
+                      Duet
+                    </button>
+                  </div>
+
+                  <div class="seg-group" role="group" aria-label="Multi-track layout">
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      data-layout="sections"
+                      aria-pressed="true"
+                    >
+                      Sections
+                    </button>
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      data-layout="grouped"
+                      aria-pressed="false"
+                    >
+                      Grouped
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="toggle-chip"
+                    id="toggle-box"
+                    aria-pressed="true"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                      <rect x="4" y="4" width="16" height="16" rx="1" stroke-dasharray="3 2" />
+                      <circle cx="4" cy="4" r="2" fill="currentColor" />
+                      <circle cx="20" cy="4" r="2" fill="currentColor" />
+                      <circle cx="4" cy="20" r="2" fill="currentColor" />
+                      <circle cx="20" cy="20" r="2" fill="currentColor" />
+                    </svg>
+                    4-Corner Box
+                  </button>
+                </div>
+              </div>
+
+              <div
+                class="stage-viewport"
+                id="stage-viewport"
+                data-show-box="true"
+              >
+                <div class="stage-staff-bg" aria-hidden="true"></div>
+
+                <div class="stage-status-bar">
+                  <span class="stage-badge">
+                    <span class="stage-dot" id="stage-dot"></span>
+                    <span id="stage-mode-label">Sections · 16:9 · Simultaneous Sweep</span>
+                  </span>
+                  <span id="stage-frame-label">Frame 1 / 2 · 3s lookahead</span>
+                </div>
+
+                <div class="stage-box">
+                  <span class="box-handle tl" aria-hidden="true"></span>
+                  <span class="box-handle tr" aria-hidden="true"></span>
+                  <span class="box-handle bl" aria-hidden="true"></span>
+                  <span class="box-handle br" aria-hidden="true"></span>
+                  <span class="box-coords" aria-hidden="true">L: 0.08 · T: 0.14 · W: 0.84 · H: 0.72</span>
+
+                  <div
+                    class="stage-lines"
+                    id="stage-lines"
+                    data-layout="sections"
+                    aria-live="off"
+                  ></div>
+                </div>
+              </div>
+
+              <div class="stage-footer">
+                <div class="stage-transport">
+                  <button
+                    type="button"
+                    class="play-btn"
+                    id="stage-play-btn"
+                    aria-label="Pause stage preview"
+                    aria-pressed="true"
+                  >
+                    <svg id="icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="6" y="5" width="4" height="14" rx="1" />
+                      <rect x="14" y="5" width="4" height="14" rx="1" />
+                    </svg>
+                    <svg id="icon-play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+                      <polygon points="7 4 20 12 7 20 7 4" />
+                    </svg>
+                  </button>
+
+                  <div class="scrubber-wrap">
+                    <div class="waveform-bars" id="waveform-bars" aria-hidden="true"></div>
+                    <label class="sr-only" for="stage-scrubber">Scrub karaoke preview timeline</label>
+                    <input
+                      class="stage-slider"
+                      id="stage-scrubber"
+                      type="range"
+                      min="0"
+                      max="12"
+                      step="0.02"
+                      value="3.6"
+                    />
+                  </div>
+
+                  <span class="stage-time" id="stage-time">0:03.6 / 0:12</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Core Features Bento Grid -->
+      <section class="section section-alt" id="features">
+        <div class="container">
+          <div class="section-head centered reveal">
+            <span class="section-kicker">Built for karaoke creators</span>
+            <h2>Everything from raw song to broadcast MP4, locally.</h2>
+            <p>
+              No cloud uploads, no monthly credits, no manual subtitle scripting.
+              KaraoCraft runs modern AI stem separation and phonetic alignment right on your Mac.
+            </p>
+          </div>
+
+          <div class="features-grid">
+            <article class="feature-card reveal">
+              <div class="feature-icon purple" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v18" />
+                  <path d="M5 8v8" />
+                  <path d="M19 8v8" />
+                  <path d="M8.5 5.5v13" />
+                  <path d="M15.5 5.5v13" />
+                </svg>
+              </div>
+              <h3>Built-In AI Stem Extraction &amp; Phonetic Alignment</h3>
+              <p>
+                Drop any full mix and KaraoCraft detects mixes vs. isolated vocals automatically,
+                offering <strong>FAST</strong> (<code>MDX-Net</code>) or <strong>MAX</strong>
+                (<code>BS-Roformer</code> 3-stem) extraction. Meta’s <code>MMS_FA</code> aligner runs
+                on Apple Silicon GPU with smart <code>pykakasi</code> / <code>uroman</code> transliteration,
+                plus an optional DDSP Flute/Synth melody guide and 3-stem mixer.
+              </p>
+              <div class="feature-tags">
+                <code>MDX-Net</code>
+                <code>BS-Roformer</code>
+                <code>MMS_FA (MPS)</code>
+                <code>Whisper Fallback</code>
+              </div>
+            </article>
+
+            <article class="feature-card reveal">
+              <div class="feature-icon sky" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="7" height="16" rx="1.5" />
+                  <rect x="14" y="4" width="7" height="16" rx="1.5" />
+                </svg>
+              </div>
+              <h3>Multi-Lyrics Tabs &amp; Duets (Up to 3 Tabs)</h3>
+              <p>
+                Pair <strong>Romaji + Japanese + Tagalog</strong>, <strong>Pinyin + Hanzi</strong>,
+                or <strong>Male + Female</strong> duet parts in a side-by-side Split View with
+                synchronized scrolling and drag-reorderable Top/Middle/Bottom zones. Use
+                <strong>Paired</strong> 1-to-1 syllable sync or attach dedicated vocal stems in
+                <strong>Duet</strong> mode.
+              </p>
+              <div class="feature-tags">
+                <code>Split View</code>
+                <code>Paired 1:1 Sync</code>
+                <code>Duet Stems</code>
+                <code>Drag Reorder</code>
+              </div>
+            </article>
+
+            <article class="feature-card reveal">
+              <div class="feature-icon coral" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12h3l3-7 4 14 3-7h5" />
+                </svg>
+              </div>
+              <h3>Precision Waveform Timing &amp; Live Stage</h3>
+              <p>
+                Drag word capsules directly on interactive waveforms, solo individual duet stems,
+                or Tap Sync (<code>T</code>) in real time with full Undo (<code>⌘Z</code>) and a
+                dedicated Resync Modal. Resize lyrics frames live using the <strong>4-corner bounding
+                box</strong>, with space-free CJK tokenization built right in.
+              </p>
+              <div class="feature-tags">
+                <code>Word Capsules</code>
+                <code>Tap Sync (T)</code>
+                <code>CJK Tokenization</code>
+                <code>Sections / Grouped</code>
+              </div>
+            </article>
+
+            <article class="feature-card reveal">
+              <div class="feature-icon emerald" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2" />
+                  <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" />
+                </svg>
+              </div>
+              <h3>Broadcast-Ready 1080p 60fps Export</h3>
+              <p>
+                Render hardware-accelerated H.264 MP4s via <code>h264_videotoolbox</code> +
+                <code>libass</code> with 3-second lyric lead-in, dynamic background dimming
+                (100% → 40% → 100%), automatic <code>Break</code> countdown banners, glowing
+                <code>𝄞 KaraoCraft</code> Intro/Outro cards, plus <code>.ass</code>, Enhanced
+                <code>.lrc</code>, and portable <code>.karaocraft.zip</code> bundles.
+              </p>
+              <div class="feature-tags">
+                <code>h264_videotoolbox</code>
+                <code>.ASS \kf Tags</code>
+                <code>Enhanced .LRC</code>
+                <code>.karaocraft.zip</code>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Studio Tour — Real App Screenshots -->
+      <section class="section" id="studio">
+        <div class="container">
+          <div class="section-head centered reveal">
+            <span class="section-kicker">Studio Tour</span>
+            <h2>Inside the KaraoCraft workspace.</h2>
+            <p>
+              Explore real screenshots captured from the KaraoCraft studio loading a bilingual
+              Romaji + 日本語 demo project. Click any screenshot to inspect it full size.
+            </p>
+          </div>
+
+          <div class="tour-tabs" role="tablist" aria-label="KaraoCraft workspace views">
+            <button
+              type="button"
+              class="tour-tab"
+              role="tab"
+              id="tab-basics"
+              aria-selected="true"
+              aria-controls="panel-basics"
+            >
+              Multi-Lyrics Basics
+            </button>
+            <button
+              type="button"
+              class="tour-tab"
+              role="tab"
+              id="tab-options"
+              aria-selected="false"
+              aria-controls="panel-options"
+              tabindex="-1"
+            >
+              Stage &amp; Options
+            </button>
+            <button
+              type="button"
+              class="tour-tab"
+              role="tab"
+              id="tab-timings"
+              aria-selected="false"
+              aria-controls="panel-timings"
+              tabindex="-1"
+            >
+              Word Timings
+            </button>
+            <button
+              type="button"
+              class="tour-tab"
+              role="tab"
+              id="tab-export"
+              aria-selected="false"
+              aria-controls="panel-export"
+              tabindex="-1"
+            >
+              Mix &amp; Export
+            </button>
+          </div>
+
+          <div class="window-frame reveal">
+            <div class="window-chrome">
+              <div class="window-dots" aria-hidden="true">
+                <span class="window-dot red"></span>
+                <span class="window-dot yellow"></span>
+                <span class="window-dot green"></span>
+              </div>
+              <span class="window-title" id="tour-window-title">KaraoCraft — Basics (Split View)</span>
+              <span style="width: 48px" aria-hidden="true"></span>
+            </div>
+
+            <div class="tour-panel" role="tabpanel" id="panel-basics" aria-labelledby="tab-basics">
+              <button
+                type="button"
+                class="tour-frame-btn"
+                data-lightbox-src="./assets/studio-basics.webp"
+                data-lightbox-title="Multi-Lyrics Basics — Split View"
+                data-lightbox-caption="Edit up to 3 synchronized lyrics tabs side-by-side with line-count match badges (6/6 ✓), synchronized vertical scrolling, and Paired vs. Duet vocal modes."
+              >
+                <img
+                  src="./assets/studio-basics.webp"
+                  alt="KaraoCraft Basics tab in Split View showing synchronized Romaji and Japanese lyrics columns"
+                  width="1440"
+                  height="900"
+                  loading="lazy"
+                />
+                <span class="tour-zoom-hint">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3M11 8v6M8 11h6" />
+                  </svg>
+                  Click to zoom
+                </span>
+              </button>
+              <div class="tour-caption">
+                <span><strong>Split View Multi-Lyrics:</strong> Live line-count match badges (<code>6/6 ✓</code>), draggable track ordering, and per-tab text utilities.</span>
+                <span>Paired &amp; Duet modes</span>
+              </div>
+            </div>
+
+            <div class="tour-panel" role="tabpanel" id="panel-options" aria-labelledby="tab-options" hidden>
+              <button
+                type="button"
+                class="tour-frame-btn"
+                data-lightbox-src="./assets/studio-options.webp"
+                data-lightbox-title="Stage &amp; Options — Interactive 4-Corner Box"
+                data-lightbox-caption="Drag the four white corner circles directly on the live 16:9 or 4:3 stage preview, switch between Sections and Grouped layouts, and tune per-track colors and scales."
+              >
+                <img
+                  src="./assets/studio-options.webp"
+                  alt="KaraoCraft Options tab showing the live 16:9 stage with 4-corner bounding box handles and dual-track styling controls"
+                  width="1440"
+                  height="900"
+                  loading="lazy"
+                />
+                <span class="tour-zoom-hint">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3M11 8v6M8 11h6" />
+                  </svg>
+                  Click to zoom
+                </span>
+              </button>
+              <div class="tour-caption">
+                <span><strong>Live 4-Corner Stage:</strong> Simultaneous dual-track sweep preview with per-track color, font scale (<code>100%</code> / <code>80%</code>), and Sections vs. Grouped toggle.</span>
+                <span>4:3 &amp; 16:9 aspect</span>
+              </div>
+            </div>
+
+            <div class="tour-panel" role="tabpanel" id="panel-timings" aria-labelledby="tab-timings" hidden>
+              <button
+                type="button"
+                class="tour-frame-btn"
+                data-lightbox-src="./assets/studio-timings.webp"
+                data-lightbox-title="Word Timings — Interactive Waveform Editor"
+                data-lightbox-caption="Fine-tune syllable-level word boundaries by dragging capsules or edges directly above the vocal waveform, with playback speed control and instant Undo."
+              >
+                <img
+                  src="./assets/studio-timings.webp"
+                  alt="KaraoCraft Word Timings editor displaying blue vocal waveform peaks underneath draggable word timing capsules"
+                  width="1440"
+                  height="900"
+                  loading="lazy"
+                />
+                <span class="tour-zoom-hint">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3M11 8v6M8 11h6" />
+                  </svg>
+                  Click to zoom
+                </span>
+              </button>
+              <div class="tour-caption">
+                <span><strong>Syllable-Level Waveform:</strong> Drag word capsules or edges directly over live waveform peaks with <code>0.5x–1.5x</code> speed control and multi-tab switcher.</span>
+                <span>Undo (⌘Z) &amp; Resync</span>
+              </div>
+            </div>
+
+            <div class="tour-panel" role="tabpanel" id="panel-export" aria-labelledby="tab-export" hidden>
+              <button
+                type="button"
+                class="tour-frame-btn"
+                data-lightbox-src="./assets/studio-export.webp"
+                data-lightbox-title="Video &amp; Export — 3-Stem Mix Console"
+                data-lightbox-caption="Preview the finished karaoke video mid-sweep, dial in instrumental/backing/melody gains, apply non-destructive lyrics offset, and export 1080p MP4, .ASS, or .LRC."
+              >
+                <img
+                  src="./assets/studio-export.webp"
+                  alt="KaraoCraft Video Export tab showing mid-sweep karaoke preview, backing track controls, and 1080p MP4, ASS, and LRC export buttons"
+                  width="1440"
+                  height="900"
+                  loading="lazy"
+                />
+                <span class="tour-zoom-hint">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3M11 8v6M8 11h6" />
+                  </svg>
+                  Click to zoom
+                </span>
+              </button>
+              <div class="tour-caption">
+                <span><strong>One-Click Rendering:</strong> Non-destructive lyrics offset, live audio monitor switcher, hardware-accelerated <code>1080p MP4</code>, plus <code>.ASS</code> and <code>.LRC</code> export.</span>
+                <span>FFmpeg + libass</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Self-Hosted Web Studio Highlight -->
+      <section class="section section-alt" id="self-host">
+        <div class="container">
+          <div class="split-grid">
+            <div class="reveal">
+              <span class="section-kicker">Desktop-as-Server</span>
+              <h2 style="margin: 0; font-size: clamp(1.75rem, 3.6vw, 2.5rem); font-weight: 820; letter-spacing: -0.03em; line-height: 1.15;">
+                Turn your Mac into a private web studio.
+              </h2>
+              <p style="margin: 0.9rem 0 0; color: var(--fg-muted); font-size: 1.02rem;">
+                Toggle the embedded <strong>Axum HTTP + SSE</strong> server directly from the
+                KaraoCraft header bar to create or polish karaoke projects from any laptop,
+                tablet, or phone — powered by your Mac’s Apple Silicon GPU.
+              </p>
+
+              <ul class="check-list">
+                <li>
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+                  <span><strong>LAN &amp; Built-In Cloudflare Tunnel:</strong> Bind to Wi-Fi (<code>0.0.0.0:48210</code>) or use the managed <code>cloudflared</code> sidecar (Token, Quick Tunnel, or External).</span>
+                </li>
+                <li>
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+                  <span><strong>Passcode Gate, Magic Links &amp; QR Code:</strong> Constant-time <code>XXXX-XXXX</code> auth, rate limiting, one-click invite links, and a temporary activity log.</span>
+                </li>
+                <li>
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+                  <span><strong>64 kbps Opus Preview Proxy:</strong> Lossless <code>.flac</code> masters stay sandboxed on your Mac for AI alignment and MP4 rendering while browsers stream light Opus previews.</span>
+                </li>
+                <li>
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+                  <span><strong>macOS Menu Bar Tray Mode:</strong> Close the desktop window while hosting and KaraoCraft stays quietly in the Menu Bar with quick Start/Stop and Copy URL actions.</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="arch-card reveal" aria-label="Self-hosted studio architecture diagram">
+              <div class="arch-stack">
+                <div class="arch-node">
+                  <span class="arch-node-icon feature-icon purple" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="2" y="4" width="20" height="13" rx="2" />
+                      <path d="M8 21h8M12 17v4" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3>Mac Apple Silicon Host</h3>
+                    <p>Lossless <code>.flac</code> masters · <code>MMS_FA</code> GPU · FFmpeg MP4 baking</p>
+                  </div>
+                </div>
+
+                <div class="arch-connector">Embedded Rust server</div>
+
+                <div class="arch-node">
+                  <span class="arch-node-icon feature-icon sky" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="11" width="18" height="10" rx="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3>Axum HTTP/SSE + Opus Proxy</h3>
+                    <p><code>XXXX-XXXX</code> passcode · 64 kbps Opus · 32 MB chunked uploads</p>
+                  </div>
+                </div>
+
+                <div class="arch-connector">LAN or cloudflared tunnel</div>
+
+                <div class="arch-node">
+                  <span class="arch-node-icon feature-icon emerald" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3>Any Browser Studio</h3>
+                    <p>Desktop, tablet &amp; mobile layout · <code>.karaocraft.zip</code> save/load</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Download & Install Guide -->
+      <section class="section" id="download">
+        <div class="container">
+          <div class="section-head centered reveal">
+            <span class="section-kicker">Download</span>
+            <h2>Get KaraoCraft for macOS.</h2>
+            <p>
+              Native Apple Silicon build with one-click first-run setup for FFmpeg, the phonetic
+              forced aligner, and local AI stem extraction.
+            </p>
+          </div>
+
+          <div class="download-grid">
+            <div class="release-card reveal">
+              <div class="release-meta">
+                <span class="pill pill-purple" data-release-version>v0.9.4</span>
+                <span class="pill pill-emerald">Latest Release</span>
+                <span class="pill" data-release-date>macOS ARM64</span>
+              </div>
+
+              <h3>KaraoCraft for Apple Silicon</h3>
+              <p>
+                Signed-free open-source DMG built directly from GitHub Actions on macOS.
+                Always links to the newest release automatically.
+              </p>
+
+              <div class="release-actions">
+                <a
+                  class="btn btn-primary btn-lg"
+                  data-dmg-link
+                  href="https://github.com/hubert17/KaraoCraft/releases/download/v0.9.4/KaraoCraft_0.9.4_aarch64.dmg"
+                >
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" x2="12" y1="15" y2="3" />
+                  </svg>
+                  <span data-dmg-label>Download KaraoCraft_0.9.4_aarch64.dmg</span>
+                </a>
+
+                <a
+                  class="btn btn-secondary"
+                  data-release-notes-link
+                  href="https://github.com/hubert17/KaraoCraft/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View Release Notes &amp; All Assets
+                </a>
+              </div>
+
+              <div class="release-specs">
+                <div>
+                  <span class="spec-label">Platform</span>
+                  <span class="spec-value">macOS 12+ (M1 / M2 / M3 / M4)</span>
+                </div>
+                <div>
+                  <span class="spec-label">License</span>
+                  <span class="spec-value">MIT Open Source</span>
+                </div>
+                <div>
+                  <span class="spec-label">Tech Stack</span>
+                  <span class="spec-value">Tauri v2 · Rust · Vue 3</span>
+                </div>
+                <div>
+                  <span class="spec-label">Local AI</span>
+                  <span class="spec-value">MMS_FA · MDX-Net · BS-Roformer</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="steps-card reveal" id="gatekeeper">
+              <ol class="install-steps">
+                <li class="install-step">
+                  <span class="step-num" aria-hidden="true">1</span>
+                  <div class="step-content">
+                    <h4>Download &amp; move to Applications</h4>
+                    <p>
+                      Open the downloaded <code>.dmg</code> and drag
+                      <strong>KaraoCraft.app</strong> into your <code>/Applications</code> folder.
+                    </p>
+                  </div>
+                </li>
+
+                <li class="install-step">
+                  <span class="step-num" aria-hidden="true">2</span>
+                  <div class="step-content">
+                    <h4>Clear macOS Gatekeeper quarantine (required once)</h4>
+                    <div class="gatekeeper-callout">
+                      Because releases are currently distributed without a paid Apple Developer ID
+                      notarization, macOS may show <em>“KaraoCraft is damaged and can’t be opened.”</em>
+                      Run this command once in <strong>Terminal</strong>:
+                    </div>
+                    <div class="cmd-box">
+                      <code id="gatekeeper-cmd">xattr -cr /Applications/KaraoCraft.app</code>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        id="copy-cmd-btn"
+                        data-copied="false"
+                        aria-label="Copy Terminal command"
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                          <rect x="9" y="9" width="13" height="13" rx="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                        <span id="copy-cmd-label">Copy</span>
+                      </button>
+                    </div>
+                    <span class="sr-only" id="copy-live" aria-live="polite"></span>
+                  </div>
+                </li>
+
+                <li class="install-step">
+                  <span class="step-num" aria-hidden="true">3</span>
+                  <div class="step-content">
+                    <h4>One-click First-Run Setup</h4>
+                    <p>
+                      Launch KaraoCraft from Applications or Spotlight. On first run, it checks for
+                      <strong>FFmpeg</strong>, the <strong>AI Phonetic Aligner (<code>MMS_FA</code>)</strong>,
+                      and the <strong>AI Stem Separator</strong>, and installs them with one click.
+                    </p>
+                  </div>
+                </li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Native Lightbox Dialog for Studio Screenshots -->
+    <dialog
+      id="screenshot-lightbox"
+      class="lightbox"
+      closedby="any"
+      aria-labelledby="lightbox-title"
+    >
+      <div class="lightbox-bar">
+        <h3 class="lightbox-title" id="lightbox-title">Studio Screenshot</h3>
+        <form method="dialog">
+          <button type="submit" class="btn btn-secondary btn-sm">Close</button>
+        </form>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" src="" alt="" width="1440" height="900" />
+      </div>
+      <p class="lightbox-caption" id="lightbox-caption"></p>
+    </dialog>
+
+    <!-- Footer -->
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img
+            src="./assets/karaocraft-icon.png"
+            alt=""
+            width="32"
+            height="32"
+            loading="lazy"
+          />
+          <div>
+            <strong>𝄞 KaraoCraft</strong>
+            <span>Local-first karaoke lyrics &amp; timing studio · MIT License</span>
+          </div>
+        </div>
+
+        <nav class="footer-links" aria-label="Footer links">
+          <a href="https://github.com/hubert17/KaraoCraft" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/hubert17/KaraoCraft/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/hubert17/KaraoCraft/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+          <a href="https://github.com/hubert17/KaraoCraft/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+          <a href="#top">Back to top ↑</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
